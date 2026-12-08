@@ -32,7 +32,11 @@ refusal is the product.
   its gross was +0.010R, and -0.031R in the years no run had touched. Closest
   yet: `gotobi_usdjpy_v1` (Japanese payment-day dollar buying, 2026-11-19),
   net +0.025R over 974 trades with a CI above zero - but all of it from
-  2010-2018, -0.004R since, so it fails the stability criterion. See
+  2010-2018, -0.004R since, so it fails the stability criterion. Nor does
+  learning rescue the live strategy. A model refitted each year on
+  `london_breakout_v1`'s own past trades (`scripts/learned_filter.py`,
+  2026-12-08) lifted it ~0.06R a trade out of sample over 2015-2026. That only
+  reached break-even: +0.014R, CI [-0.041, +0.069], a fail. See
   [`docs/research-log.md`](docs/research-log.md) - **read it before proposing a
   strategy.**
 - **LIVE TRADING IS ON, for exactly one strategy.** Since 2026-09-05 the live

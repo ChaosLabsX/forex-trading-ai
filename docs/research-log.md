@@ -34,7 +34,177 @@ and the gross, +0.010R, was not there to pay it (below).
 days - came closest of anything here, and failed on 2026-11-19. Over 16
 years, net +0.025R over 974 trades, CI [+0.008, +0.043], entirely above
 zero. But the edge sits in 2010-2018 (+0.054R) and the half since is
--0.004R (next).
+-0.004R (below).
+
+Learning does not rescue the live strategy. A filter that learns which
+`london_breakout_v1` signals to take - refitted each year on the trades
+before it, 2015-2026 out of sample - failed on 2026-12-08:
+- the trades it kept made +0.014R over 1,708, CI [-0.041, +0.069];
+- it lifted the strategy ~0.06R a trade, in both halves;
+- but only to break-even (next).
+
+## 2026-12-08 - Pre-registered: a filter that learns from `london_breakout_v1`'s own trades
+
+Written before the test has been run.
+
+**Why this one.** The owner asked whether the app learns from its wins and
+losses, and how it could. Today it grades and stops there:
+- The evaluator reads every closed trade and calls the strategy `not_ready`.
+  On live, `live_override` stands in for that verdict.
+- The Claude reviewer sees every live signal and blocks none. Its record so
+  far is the reverse of skill:
+
+  | Account | Approved | Rejected |
+  |---|---|---|
+  | live | −0.50R over 19 | +0.17R over 25 |
+  | demo | −0.23R over 42 | −0.06R over 65 |
+
+Changing the rules after each loss is fitting noise. The honest version is
+meta-labelling: a model learns from trades that have closed and judges each
+later trade when it fires, refitted as trades accumulate. This tests whether
+that works for `london_breakout_v1`, on all the history the broker serves.
+
+**What it learns from.** `london_breakout_v1` with its rules untouched,
+replayed by `scripts/backtest.py`'s own `run_backtest_for_symbol`: next-bar
+fills, a live spread snapshot plus $7/lot, and managed stops.
+- Each of the 16 symbols it trades gets up to 99,999 H1 bars, starting where
+  its real hourly history starts.
+- Only 2023-07 to 2026-11 has been looked at before: −0.074R over 1,302
+  trades, plus the hour and commission slices (2026-11-04).
+- Earlier years have never been run for this strategy.
+
+**The nine facts.** Each is known when the breakout bar closes
+(`scripts/learned_filter.py`):
+
+| Fact | What | Why it might matter |
+|---|---|---|
+| `range_atr` | Asian range / ATR(14) | how tightly coiled: the premise |
+| `break_atr` | how far the bar closed past the range / ATR | a decisive break vs a poke |
+| `bar_atr` | the breakout bar's high-low / ATR | momentum, or a move already spent |
+| `trend_atr` | the 120-hour move in the trade's direction / ATR | with or against the week |
+| `vol_ratio` | ATR(14) / mean true range of the 300-bar window | volatility rising or falling |
+| `hour` | hours after 07:00 UTC (0-3) | later breaks fail more (H1; failed alone) |
+| `monday`, `friday` | 1 on those days | weekend flows |
+| `cost_r` | spread + commission / the signal's own risk | the toll (H2; failed alone) |
+
+The symbol is not a fact. Picking pairs by their past is what the per-pair
+live risk did on 2-5 trades each, and that is not learning.
+
+**The model, fixed now.**
+- Ridge regression of net R on the nine facts.
+- Facts standardised with the training sample's mean and spread.
+- Penalty: 5% of the training sample size. Nothing is tuned.
+- A trade is kept only if its predicted net R is above zero.
+
+**The test: walk-forward, run once.**
+- For each calendar year, fit on trades entered at least 14 days before
+  1 January, so none is still open when the year starts.
+- Predict every trade of that year.
+- The first year tested is the first with 1,000 earlier trades. Every later
+  year is tested too.
+- No model is ever fitted on the year it judges. This is how a live filter
+  would learn: refitted as history grows, never shown the future.
+
+**Pass criteria.** The kept out-of-sample trades must meet all three:
+- at least 100 trades;
+- net expectancy with a 95% CI entirely above zero;
+- positive in both chronological halves.
+
+That is the same bar, and the same function (`subset_stats`), as every filter
+here. Anything less is a fail, recorded and not adjusted. There will be no
+other model, fact, penalty, threshold, symbol set or start year, and no
+"kept trades on the cheap pairs".
+
+**Mechanics tested first.** `scripts/test_learned_filter.py`, 28/28, no
+market data:
+- The facts, computed through the real strategy, long and short.
+- The join and no look-ahead, through the real backtest loop: a different
+  future changes the result, not the facts.
+- Ridge equals least squares at zero penalty, and shrinks by exactly 1/1.05
+  on orthogonal facts.
+- Each year is fitted only on trades from 14+ days before it.
+- The verdict is computed through `subset_stats`.
+
+**Prediction.**
+- About 397 trades a year if every symbol reaches back as far as USDJPY
+  (2010-10): ~6,000 in all, ~5,000 out of sample.
+- Unfiltered: near −0.07R.
+- A pass needs the kept trades at about +0.07R or better. With ~1,000 kept
+  and ~1.1R of spread per trade, the CI is about ±0.07R wide. That means
+  lifting the gross by ~0.15R on a strategy whose gross is a coin flip.
+- `cost_r` alone guarantees a little lift, since net is gross minus cost (as
+  H2 showed). The two hand-made filters and the AI reviewer found nothing
+  more.
+
+**I expect FAIL: kept trades between −0.06R and +0.02R, with a CI that
+includes zero.** I put a pass at about 1 in 10.
+
+**What a pass would and would not mean.**
+- A pass makes `london_breakout_learned_v1` a candidate for the demo lab: the
+  same strategy, with the model refitted on all history to date deciding
+  which signals to take, and refitted on a fixed schedule. The demo would
+  then have to confirm it. It would not go live.
+- A fail says the facts available when a London breakout fires carry
+  nothing usable about how it ends. No amount of retraining on its wins and
+  losses could teach it to avoid the losses. For this strategy, the app's
+  learning would remain the verdict it already gives.
+
+### Result (2026-12-08, run once, 12:44-12:51 UTC): FAIL - it learned something, not enough
+
+Output: `docs/backtest-output/2026-12-08-learned_filter.txt`.
+
+**A repaired run, not a second look.**
+- The first attempt (12:32 UTC) stopped while reading NZDUSD: the local
+  terminal was still downloading history, and USDCAD read differently
+  minutes apart. Nothing but bar counts had printed.
+- A check that each symbol's history has stopped changing was added
+  (`settled_history`; tests now 34/34), and the run was made once.
+- On this demo server USDCAD, AUDJPY and CADJPY begin on 2025-01-02 on every
+  timeframe, daily included. As pre-registered ("from where its real hourly
+  history starts"), they join from 2025.
+- Gold joins from 2016; before that it has daily bars only.
+- 6,413 trades from 2010-11. The first year with 1,000 earlier trades is 2015.
+
+| Out of sample, 2015-2026 | Trades | Net | 95% CI | Halves |
+|---|---|---|---|---|
+| every trade (reference) | 5,308 | -0.046R | [-0.077, -0.016] | -0.043 / -0.049 |
+| **kept by the learned filter** | **1,708 (32%)** | **+0.014R** | **[-0.041, +0.069]** | +0.016 / +0.012 |
+| kept, gross (descriptive) | 1,708 | +0.067R | [+0.013, +0.122] | |
+
+**The CI includes zero: fail.** Not adjusted, not re-run.
+
+**What it shows.**
+- **The filter learned something real.** Out of sample it lifted the strategy
+  ~0.06R a trade, in both halves. Its picks beat the ~3,600 trades it skipped
+  (about -0.075R) by ~0.09R, roughly 2.6 standard errors (descriptive, post
+  hoc).
+- **Not enough.** The best third breaks even after costs. The bar is a profit
+  that clears its own noise, and costs average 0.068R a trade: the picks'
+  gross, +0.067R, pays the toll once and no more.
+- **What it leaned on** (model fitted on all trades, net R per standard
+  deviation):
+  - Fridays: -0.038R
+  - cost: -0.037R
+  - rising volatility: +0.033R
+  - a bigger breakout bar: +0.030R
+  - closing far past the range: -0.028R
+  - hour, trend, Mondays and how tight the Asian range was: about zero. The
+    strategy's own premise, the tight coil, carries nothing.
+- **Sixteen years, unfiltered:** net -0.039R [-0.067, -0.010], gross +0.028R
+  [+0.000, +0.057]. The idea predicts price, barely, and the toll is 2.4x
+  what it predicts. Of the years tested, 2022 and 2023 were the worst
+  (-0.101R, -0.125R).
+- **Against the prediction:**
+  - Trades: 6,413 in all (~6,000 predicted) and 5,308 out of sample (~5,000).
+  - Unfiltered out of sample: -0.046R (I said near -0.07R).
+  - Kept: +0.014R with a CI that includes zero (I said -0.06R to +0.02R) - the
+    top of the range.
+
+**What it means.** For `london_breakout_v1`, learning from its own wins and
+losses can make it lose less, not win. No `london_breakout_learned_v1` goes
+to the demo lab. The kept trades of 2025 and 2026 - +0.154R over 82 and
++0.256R over 52 - are exactly the recent slice this log does not chase: the
+per-pair live risk was set on a slice like that.
 
 ## 2026-11-19 - Pre-registered: `gotobi_usdjpy_v1`, Japanese importers' dollar buying
 

@@ -1,0 +1,76 @@
+learned_filter - the test pre-registered in docs/research-log.md on 2026-12-08.
+Started 2026-12-08 12:44 UTC.
+
+  (EURUSD: 99998 H1 bars, from 2010-11-01)
+  (GBPUSD: 99998 H1 bars, from 2010-11-01)
+  (USDJPY: 99998 H1 bars, from 2010-11-01)
+  (XAUUSD: 69328 H1 bars, from 1998-04-21; tested from 2016-01-03, daily-only before)
+  (AUDUSD: 99998 H1 bars, from 2010-11-01)
+  (USDCAD: 12036 H1 bars, from 2025-01-01)
+  (USDCHF: 99998 H1 bars, from 2010-11-01)
+  (NZDUSD: 99998 H1 bars, from 2010-11-01)
+  (EURJPY: 99998 H1 bars, from 2010-11-01)
+  (GBPJPY: 99998 H1 bars, from 2010-11-01)
+  (EURGBP: 99998 H1 bars, from 2010-11-01)
+  (AUDJPY: 12036 H1 bars, from 2025-01-01)
+  (EURAUD: 99998 H1 bars, from 2010-11-01)
+  (GBPAUD: 99998 H1 bars, from 2010-10-29)
+  (CADJPY: 12036 H1 bars, from 2025-01-01)
+  (CHFJPY: 99998 H1 bars, from 2010-11-01)
+
+Dataset: 6413 london_breakout_v1 trades, 2010-11-22 -> 2026-12-08
+
+ALL TRADES, whole history, unfiltered (descriptive):
+  trades           6413  (2307W / 3278L / 828 at moved stop / 0 timeout)
+  win rate         36.0%  (target hits, of resolved)
+  net positive     36.0% of trades
+  total R          gross +180.85   net -252.93   (costs cut 433.78R)
+  financing        -1.63R in total, -0.000R a trade  (overnight swap, inside net)
+  expectancy       -0.039 R/trade
+  avg win / loss   +1.43R / -1.07R
+  profit factor    0.93
+  cost per trade   median 0.062R  p95 0.121R  max 0.273R
+  max drawdown     280.93R
+  longest losing   20 in a row
+  expectancy 95%CI [-0.067, -0.010] R/trade  -> edge negative
+  GROSS expectancy +0.028 R/trade  95%CI [+0.000, +0.057]  -> signal POSITIVE
+     ^ the idea predicts price, but costs exceed what it predicts
+  net w/o financing -0.039 R/trade  95%CI [-0.067, -0.010]
+
+Walk-forward, one calendar year at a time (each model fitted on earlier trades only):
+  year  trades  kept   every trade  kept trades
+  2015     526   213   -0.052R      -0.066R
+  2016     390   144   -0.003R      +0.095R
+  2017     504   208   -0.008R      +0.037R
+  2018     518   188   -0.051R      +0.041R
+  2019     557   188   -0.081R      -0.035R
+  2020     491   178   +0.022R      +0.080R
+  2021     413   120   -0.003R      -0.043R
+  2022     375   159   -0.101R      -0.066R
+  2023     402   123   -0.125R      -0.088R
+  2024     413    53   -0.050R      +0.036R
+  2025     377    82   -0.081R      +0.154R
+  2026     342    52   -0.036R      +0.256R
+
+THE TEST (pre-registered 2026-12-08): net R of the trades the model kept, out of sample
+PASS needs: >= 100 kept trades, CI entirely above zero, both halves positive.
+
+  every out-of-sample trade (reference)   5308 trades  -0.046R  CI [-0.077, -0.016]  halves -0.043 / -0.049
+  kept by the learned filter              1708 trades  +0.014R  CI [-0.041, +0.069]  halves +0.016 / +0.012   FAIL
+  kept, GROSS - before costs (descriptive)  1708 trades  +0.067R  CI [+0.013, +0.122]
+  kept 32% of the out-of-sample trades
+
+The model fitted on ALL trades (descriptive): net R per standard deviation of each fact
+  baseline (mean net R)  -0.0394
+  friday                 -0.0380
+  cost_r                 -0.0368
+  vol_ratio              +0.0333
+  bar_atr                +0.0295
+  break_atr              -0.0278
+  trend_atr              -0.0070
+  hour                   +0.0014
+  range_atr              +0.0014
+  monday                 +0.0004
+
+VERDICT: FAIL
+Finished 2026-12-08 12:51 UTC.
