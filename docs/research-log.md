@@ -22,7 +22,13 @@ test had failed. What changes is why: there was no edge for costs to eat.
 effects had faded since their papers, or cost more to trade here than they pay.
 The ninth, a day-trading system for stock indices, passed on eight markets and
 then lost on all seven held back. What did change is what the live strategy's
-losses can do to the account (next section).
+losses can do to the account (below).
+
+**2026-12-27: a pair's past does not predict its next trade.** Three ways of
+setting a pair's risk from its record, 4,054 trades, none better than staking
+evenly. After 8 or more wins in 20 the next trade wins 33.6% of the time, after 5
+or fewer 32.8%. Live sets each pair's risk from its record all the same, between
+0.40% and 0.75%: asked for, automatic, and too small to matter much either way.
 
 As it stood before that:
 
@@ -125,6 +131,56 @@ the 8% limit has already taken the worst of that. `each trade` gains 0.005R to
 0.015R and fails (65%). No pair ever proves itself. In money, `record` loses about
 $50 in the middle year against $73 at 0.75% on every trade, nearly all of it from
 staking less.
+
+### Result (2026-12-27, run once): no. A pair's past does not predict its next trade
+
+Output: `docs/backtest-output/2026-12-27-pair_risk.txt`. Judged on 4,054 trades
+from January 2016, which make -0.069R each when staked evenly.
+
+| Rule | R per unit of risk, above staking evenly | Halves | |
+|---|---|---|---|
+| `last 20` | -0.0009R [-0.0124, +0.0109] | -0.0061 / +0.0044 | FAIL |
+| `record` | -0.0037R [-0.0096, +0.0022] | -0.0076 / +0.0002 | FAIL |
+| `each trade` | +0.0051R [-0.0047, +0.0153] | +0.0103 / +0.0000 | FAIL |
+
+**A winning run says nothing about the next trade:**
+
+| Of the pair's last 20 trades | Next trades | Won | Made |
+|---|---|---|---|
+| 5 or fewer won | 1,188 | 32.8% | -0.091R +/- 0.064 |
+| 6 or 7 won | 1,359 | 34.3% | -0.045R +/- 0.060 |
+| 8 or more won | 1,445 | 33.6% | -0.078R +/- 0.058 |
+
+**No pair ever proved itself**: in eleven years not one trade would have been
+allowed more than 0.75%. The learned filter's gain of 2026-12-08 did not survive
+the repaired backtest and the fee limit either: what is left of it is in the first
+half only.
+
+**What each does to the live account**, a year from $585 started in each of 120
+months:
+
+| Risk per trade | Middle year | 95% of years | Years up | Spends the $200 |
+|---|---|---|---|---|
+| set by hand: 5-7% on seven pairs | -$134 (-23%) | -$135 to +$69 | 14% | 74% |
+| 0.75% on every trade | -$89 (-15%) | -$134 to +$100 | 18% | 33% |
+| `last 20`, up to 3% for a pair winning 60% | -$134 (-23%) | -$134 to +$457 | 17% | 68% |
+| `last 20`, 0.40% to 0.75% | -$66 (-11%) | -$134 to +$83 | 11% | 11% |
+| **`record`, 0.40% to 0.75% (built)** | **-$57 (-10%)** | -$134 to +$53 | 14% | 14% |
+| `each trade`, 0.40% to 0.75% | -$57 (-10%) | -$134 to +$85 | 19% | 14% |
+| 0.40% on every trade | -$41 (-7%) | -$116 to +$47 | 16% | 0% |
+
+**What it means.**
+- `record` is built, as registered. It does what was asked: each pair's risk is
+  set without anyone touching it, up after wins and down after losses. It is not
+  a prediction, and what it saves against the hand-set risks it saves by staking
+  less.
+- **The smallest stake still loses least.** 0.40% on every trade beats all three
+  rules, because none of them knows which trades are the better ones.
+- Raising the risk of pairs that have been winning, to 3%, is the hand-set result
+  over again: -$134 in the middle year.
+- Against the prediction: all three failed, no pair proved itself, `last 20` was
+  within 0.005R of zero and `each trade` above 0.005R, as written. `record` I had
+  between zero and +0.005R; it came out just below zero.
 
 ## 2026-12-26 - What the new live limits are worth, and a limit on the fee
 
