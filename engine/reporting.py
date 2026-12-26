@@ -110,8 +110,22 @@ def trade_recorded(symbol: str, ticket: str, account: str) -> str:
     return _line("✅", f"RECORDED  ·  {symbol}", account, f"ticket {ticket} is saved now - nothing to do.")
 
 
+# Sent with the edit it undid (engine/loop.py::_refresh_pair_risk).
+PAIR_RISK_SET_BACK = (
+    "Risk per pair is automatic here, so it was set back to what each pair's record gives. "
+    "To set it by hand: LIVE_AUTO_PAIR_RISK=false in .env.live"
+)
+
+
+def next_risk(symbol: str, was: float, now: float) -> str:
+    """What a closed trade did to its pair's risk (live, engine/auto_risk.py)."""
+    if was == now:
+        return f"next {symbol} trade risks {now:.2f}%, as before"
+    return f"next {symbol} trade risks {now:.2f}%, {'up' if now > was else 'down'} from {was:.2f}%"
+
+
 def trade_closed(symbol: str, direction, breakdown, strategy: str, account: str,
-                 exit_note: str | None = None) -> str:
+                 exit_note: str | None = None, risk_note: str | None = None) -> str:
     """Win or loss, the headline is the NET result - what reached the account,
     after fees. Until 2026-11-19 a win showed its gross, "before fees"; the
     owner asked for the real figure, and on this account commission is ~8% of
@@ -120,7 +134,8 @@ def trade_closed(symbol: str, direction, breakdown, strategy: str, account: str,
     decided by the net, so a small gain eaten by commission reads as a loss.
     `exit_note` says how it ended (trade_autopsy.describe): "full stop, best
     was +0.6R" turns a bare loss into something you can learn from at a
-    glance."""
+    glance. `risk_note` is next_risk's line, on live."""
+    after = f"\n{risk_note}" if risk_note else ""
     subject = f"{symbol} {direction}" if direction else symbol
     if breakdown is None:
         return _line(
@@ -136,13 +151,13 @@ def trade_closed(symbol: str, direction, breakdown, strategy: str, account: str,
             "✅",
             f"WIN  ·  {subject}  ·  {money(breakdown.net)}",
             f"{strategy}  ·  {account}",
-            detail,
+            detail + after,
         )
     return _line(
         "🔴",
         f"LOSS  ·  {subject}  ·  {money(breakdown.net)}",
         f"{strategy}  ·  {account}",
-        f"incl. fees  ·  {exit_note}" if exit_note else "incl. fees",
+        (f"incl. fees  ·  {exit_note}" if exit_note else "incl. fees") + after,
     )
 
 

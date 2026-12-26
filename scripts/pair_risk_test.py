@@ -37,10 +37,10 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import replay_limits as rl                                                        # noqa: E402
-from engine.pair_risk import Tally, ceiling_pct, outlook, risk_pct                # noqa: E402
+from engine.pair_risk import TOP_PCT, Tally, ceiling_pct, outlook, risk_pct       # noqa: E402
 
 # --- fixed by the registration ---------------------------------------------
-FLOOR, BASE, TOP = 0.40, rl.BASE, 3.0  # % of the account: the least, the strategy's own, the most a proven pair may earn
+FLOOR, BASE, TOP = 0.40, rl.BASE, TOP_PCT  # % of the account: the least, the strategy's own, the most a proven pair may earn
 FEE_LIMIT = 0.08                       # live_max_commission_pct
 LAST = 20                              # trades in the owner's rule
 MIN_TRAIN = 1_000                      # earlier trades before a year is judged
@@ -250,11 +250,14 @@ def run() -> int:
 
 def write() -> int:
     """The record every pair starts from on live: the same trades, added up."""
+    from engine.plugins.brokers.mt5_broker import COMMISSION_PER_LOT_ROUNDTURN
+
     trades, _ = rl.read()
     _, book = walk([t for t in trades if t.commission < FEE_LIMIT])
     until = max(t.ended for t in trades) + timedelta(hours=1)
     pairs = {s: {k: (v.isoformat() if isinstance(v, datetime) else round(v, 6)) for k, v in asdict(book[s]).items()} for s in sorted(book)}
-    RECORD.write_text(json.dumps({"strategy": rl.STRATEGY, "until": until.isoformat(), "pairs": pairs}, indent=1) + "\n", encoding="utf-8")
+    RECORD.write_text(json.dumps({"strategy": rl.STRATEGY, "until": until.isoformat(), "fee_per_lot": COMMISSION_PER_LOT_ROUNDTURN,
+                                  "fee_limit": FEE_LIMIT, "pairs": pairs}, indent=1) + "\n", encoding="utf-8")
     print(f"{RECORD.relative_to(ROOT)}: {len(pairs)} pairs, {sum(p['trades'] for p in pairs.values())} trades up to {until:%Y-%m-%d %H:%M} UTC")
     return 0
 

@@ -118,6 +118,15 @@ class Settings(BaseSettings):
     # either figure was measured, and no other value was tried. Live only: the
     # lab records every signal. 0 switches it off.
     live_max_commission_pct: float = 8.0
+    # The live engine sets each pair's risk itself, from the pair's record: up
+    # when it wins, down when it loses (engine/pair_risk.py). Between
+    # live_min_risk_pct and the strategy's own risk_pct; more than that only for
+    # a pair that has proven it makes money. It overwrites symbol_risk_pct,
+    # which was set by hand until 2026-12-27. False: the row is used as it is.
+    # 0.40 is the least that still buys the smallest lot on 94% of the live
+    # account's trades; at 0.25 it is 70%, and the rest would not be placed.
+    live_auto_pair_risk: bool = True
+    live_min_risk_pct: float = 0.40
 
     # Refuse a signal whose bar closed longer ago than this. The strategies
     # price their stop and target from a bar's close and the backtest fills at

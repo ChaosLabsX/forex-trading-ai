@@ -53,7 +53,9 @@ For each configured `StrategyPlugin`, for each instrument in its
    evaluation gets logged to `signals` (fired or not, with why) -
    `_log_signal()` uses `SupabaseClient.insert(..., returning=True)` to get the
    new row's id back, since later steps need to link to it.
-2. If a signal fired: `risk_engine.validate_signal(...)` → `RiskDecision`. If
+2. If a signal fired: `risk_engine.validate_signal(...)` → `RiskDecision`. On
+   live the % it may risk is the pair's own, worked out just before from every
+   trade closed so far (`EngineLoop._risk_pct_for`, `engine/auto_risk.py`). If
    approved, `_open_trade()` calls `execution_engine.execute(order, broker)`,
    which places the order and inserts a `trades` row with `status=OPEN`.
 3. Either way, `ai_provider.review_signal(signal, context, track_record)` runs

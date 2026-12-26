@@ -25,7 +25,7 @@ a verdict from the evaluator lands on a *running* engine with no redeploy:
 |---|---|
 | `accounts` | every broker account (`icmarkets-demo`, `icmarkets-live`) |
 | `strategies` | one row per plugin + its computed `readiness` verdict |
-| `strategy_accounts` | per-account manual controls: `enabled`, `live_override`, `risk_pct` |
+| `strategy_accounts` | per-account manual controls: `enabled`, `live_override`, `risk_pct`. `symbol_risk_pct`, each pair's own risk, is written by the live engine ([`going-live.md`](going-live.md)) |
 | `strategy_evaluations` | snapshot history per (strategy, account) - how decay becomes visible |
 
 Adding a strategy is a plugin file + a line in `config/plugins.yaml`. The engine

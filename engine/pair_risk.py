@@ -34,6 +34,7 @@ PAIRS_DIFFER = 0.05               # R: how far apart the pairs' true averages ar
 WORST, EVEN = -0.10, 0.0          # R: the expected results the floor and the full risk belong to
 PROOF_TRADES = 100                # the count the evaluator asks of a strategy, too
 KELLY_SHARE = 0.25
+TOP_PCT = 3.0                     # % of the account: the most a proven pair may earn - the daily budget
 
 
 @dataclass

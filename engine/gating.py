@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from engine.config import Settings
 from engine.supabase_client import SupabaseClient
@@ -147,6 +147,8 @@ def parse_symbol_risk(raw: object, strategy_name: str) -> dict[str, float]:
         return {}
     parsed: dict[str, float] = {}
     for symbol, value in raw.items():
+        if str(symbol).startswith("_"):
+            continue  # notes kept beside the numbers, for the dashboard (engine/auto_risk.py)
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
             logger.warning("%s: symbol_risk_pct[%r] = %r is not a positive number - ignored",
                            strategy_name, symbol, value)
@@ -270,6 +272,16 @@ class StrategyGate:
         settings_before, self._last_settings = self._last_settings, gate
         if settings_before is not None:
             self._changes.extend(diff_gates(settings_before, gate))
+
+    def note_symbol_risk(self, strategy_name: str, risks: dict[str, float], remark: str | None = None) -> None:
+        """The engine has just stored these itself (engine/auto_risk.py): they
+        are in force now, and the next read has nothing to announce. `remark`
+        goes out with the changes already waiting: the hand edit it undid."""
+        if remark:
+            self._changes.append(remark)
+        def noted(gate: Gate | None) -> Gate | None:
+            return gate and replace(gate, symbol_risk_pct={**gate.symbol_risk_pct, strategy_name: dict(risks)})
+        self._cache, self._last_settings = noted(self._cache), noted(self._last_settings)
 
     def pop_changes(self) -> list[str]:
         """Registry changes noticed since the last call, oldest first."""

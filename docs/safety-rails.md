@@ -776,6 +776,28 @@ under "Known, deliberate gaps".
   `strategy-lab.md`: it now also needs `status: passed` in
   `config/screens.yaml`.
 
+## Per-pair risk that sets itself (2026-12-27)
+
+What it does and why is in [`going-live.md`](going-live.md), "Each pair's risk".
+This is what keeps it from becoming a new way to lose money. Live only;
+`scripts/test_auto_risk.py` checks all of it through the real loop, gate and risk
+engine.
+
+- **Up needs proof.** Above the strategy's own risk only with 100 trades and an
+  average above zero beyond chance. The daily budget, the loss budget and
+  `max_risk_pct` still apply after it.
+- **What cannot be read never makes a trade bigger.** No record and no trades:
+  0.40%. A failed read of the trades: the last numbers. A failed write: trades
+  are sized from memory all the same, and the write is tried again.
+- **The row is an output, not an input.** A number changed by hand in the
+  database is never traded on while this is switched on: the engine puts its own
+  back, and `SETTINGS CHANGED` says so. Its own changes are not announced as
+  edits. Lowering the strategy's `risk_pct` works as before, at once, and no
+  pair goes above it.
+- **A trade counts once.** The demo takes the same signals seconds apart (73 of
+  live's first 74), so its copy of a live trade is left out. So are voided trades
+  and those whose fee live would have refused.
+
 ## Known, deliberate gaps (not bugs - documented so they aren't "discovered" again)
 
 - **No netting of exposure by currency.** USDCHF long and CHFJPY short are two

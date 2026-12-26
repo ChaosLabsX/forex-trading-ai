@@ -17,7 +17,7 @@ page plus [`safety-rails.md`](safety-rails.md) is all you need.
 | Account | `icmarkets-live`, IC Markets |
 | Funded | **$200** |
 | Trading | `london_breakout_v1` **only** - every other strategy is `enabled=false` on live |
-| Risk | per pair since 2026-11-19 (`symbol_risk_pct`): USDCAD 7%; NZDUSD, USDCHF, USDJPY 6%; GBPJPY, EURJPY, CHFJPY 5%; every other pair `risk_pct = 0.75`, as before. Chosen by the owner from each pair's live result (1-5 trades each) |
+| Risk | 0.40% to 0.75% a trade, set by the engine from each pair's own record since 2026-12-27 - see "Each pair's risk" below. From 2026-11-19 until then the owner had set seven pairs by hand, from 1-5 live trades each: USDCAD 7%; NZDUSD, USDCHF, USDJPY 6%; GBPJPY, EURJPY, CHFJPY 5% |
 | Guard 4 | satisfied by `live_override=true`, **not** by a READY verdict |
 
 **Nothing has ever been READY.** `london_breakout_v1` is `almost_ready`: +0.126R
@@ -87,19 +87,55 @@ lots         = floor(budget / loss_per_lot / volume_step) × volume_step
 - **Margin-checked** afterwards: sizing bounds the *loss*, not the capital
   committed, so a correctly-sized trade can still be unaffordable. Refused above
   `max_margin_use_pct` of free margin: **100%** since 2026-11-19 (was 25%, then
-  75%), at the owner's request that no trade be skipped for margin. At the
-  per-pair risks one trade needs up to ~62% (USDCAD at 7%), and two open at
-  once up to ~96% of what the first leaves. So this check now refuses only
-  what the broker would refuse anyway, and nothing bounds the notional the
-  positions carry - which costs more than the stop only if price gaps
-  through it.
+  75%), at the owner's request that no trade be skipped for margin. The 5-7%
+  trades of that time needed up to ~62% each; at 0.40-0.75% a trade needs about
+  a tenth of that. So this check refuses only what the broker would refuse
+  anyway, and nothing bounds the notional the positions carry - which costs
+  more than the stop only if price gaps through it.
 
-Risk varies per strategy and, optionally, per pair. `strategy_accounts.risk_pct`
-is the strategy's risk on that account (`NULL` means `default_risk_pct`, 0.5%);
+Risk varies per strategy and per pair. `strategy_accounts.risk_pct` is the
+strategy's risk on that account (`NULL` means `default_risk_pct`, 0.5%);
 `strategy_accounts.symbol_risk_pct` (migration 0018) overrides it for the
 pairs it lists, e.g. `{"USDCAD": 7}` (`engine/gating.py`; tested by
-`scripts/test_symbol_risk.py`). Every value is clamped to `max_risk_pct` (7%,
-raised from 2% on 2026-11-19), so a bad row can never become an outsized bet.
+`scripts/test_symbol_risk.py`). On live the engine fills that column in itself
+(next section). Every value is clamped to `max_risk_pct` (7%, raised from 2% on
+2026-11-19), so a bad row can never become an outsized bet.
+
+## Each pair's risk (automatic since 2026-12-27)
+
+The more a pair wins, the more its next trade risks; the more it loses, the
+less. The live engine works it out from the pair's own closed trades
+(`engine/pair_risk.py`) when it starts, after every live trade that closes, and
+once more just before it sizes a trade. The result is stored in
+`symbol_risk_pct` and shown in ENGINE STARTED, on the dashboard ("Risk of the
+next trade"), in the health check, and on each close alert: `next USDCHF trade
+risks 0.41%, down from 0.42%`.
+
+| | |
+|---|---|
+| What counts | The pair's trades in the 16-year backtest (`config/pair_record.json`) and every real one since, live or demo. A signal both accounts took counts once, as live took it. |
+| How | By what each trade made, not only whether it won. A trade from three years ago counts half. The pair starts from the average of all pairs, so a short record counts for little. |
+| Range | 0.40% (`LIVE_MIN_RISK_PCT`) to the strategy's own `risk_pct`, 0.75%. |
+| More than that | Only for a pair with at least 100 trades whose average is above zero beyond chance, and never past 3%. No pair is there, and in eleven replayed years none ever was. |
+| One trade | Moves its pair by 0.01 to 0.03 points. Ten wins in a row take most pairs to 0.70% or more, ten losses to 0.51% or less. |
+
+**It is not a prediction.** Three ways of telling a pair's next result from its
+past were tested on 4,054 trades, and none did: after 8 or more wins in its last
+20 a pair won the next trade 33.6% of the time, after 5 or fewer 32.8%
+(research log, 2026-12-27). What this does is replace numbers set by hand with
+ones that follow the record, and keep them small.
+
+**To set the risks by hand again:** `LIVE_AUTO_PAIR_RISK=false` in `.env.live`,
+restart the live engine, then write the whole row in the Supabase SQL editor
+(a pair not listed uses `risk_pct`):
+
+```sql
+update strategy_accounts set symbol_risk_pct = '{"USDCAD": 2}'
+where account_key = 'icmarkets-live' and strategy_name = 'london_breakout_v1';
+```
+
+While it is automatic, a number changed by hand is never traded on: the engine
+puts it back and says so on Telegram.
 
 ## Loss limits (since 2026-12-26)
 
@@ -113,19 +149,24 @@ all are in `.env.live` if you want to change them (defaults shown).
 | `LIVE_MAX_COMMISSION_PCT` | 8 | A trade whose commission is this share of its risk, or more, is not taken: the stop is too tight for a fixed fee. Over 16 years those trades lost three times as much each as the rest; in 2026 they are 38% of all trades. 0 switches it off. |
 | `MAX_CONCURRENT_TRADES` | 2 | As before. |
 
-**What that means for the per-pair risk above.** A pair set to 5-7% is sized
-at 5-7% and then fitted to the daily budget, so it trades at 3% at most - less
-if something is already open or lost that day. The 0.75% pairs are untouched.
-To risk more than 3% on one trade, raise `MAX_DAILY_LOSS_PCT` deliberately;
-the engine will no longer do it by accident. Every refusal and every
-size-down is written to `signals.risk_reason` and sent to Telegram.
+**The daily budget and a pair's risk.** Whatever a pair's risk says, its trade
+is then fitted to the daily budget: 3% at most, less if something is already
+open or lost that day. At 0.40-0.75% that seldom matters. To risk more than 3%
+on one trade, raise `MAX_DAILY_LOSS_PCT` deliberately; the engine will no
+longer do it by accident. Every refusal and every size-down is written to
+`signals.risk_reason` and sent to Telegram.
 
-**What to expect with them on.** `scripts/replay_limits.py` runs 16 years of
-`london_breakout_v1` trades through these limits on this account. The middle year
-loses about $133 of $585 - under the rules before 2026-12-26 it was $335 - and
-five years in six lose. In 63% of years the $200 budget is what stops it. With
-the seven pairs at 0.75% like the rest the middle year loses $73, and 22% of
-years reach the budget. Run it before changing any limit.
+**What to expect with all of it on.** `scripts/pair_risk_test.py` ran a year on
+$585 from each of 120 months (2016 to 2025):
+
+| | Middle year | Years up | Reach the $200 |
+|---|---|---|---|
+| each pair's record sets its risk (now) | -$57 | 14% | 14% |
+| 5-7% set by hand on seven pairs | -$134 | 14% | 74% |
+
+Under the rules before 2026-12-26 the middle year lost $335
+(`scripts/replay_limits.py`). The limits and the risk decide how fast this
+strategy loses, not whether it does. Replay them before changing any.
 
 ## Adding another strategy to live
 

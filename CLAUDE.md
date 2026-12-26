@@ -41,14 +41,20 @@ refusal is the product.
   and all four guards are deliberately open for **`london_breakout_v1` only**:
   `LIVE_TRADING_ENABLED=true` in `.env.live`, `accounts.enabled=true`,
   `strategy_accounts.enabled=true`, and `live_override=true` standing in for the
-  READY verdict it does not have. Risk is per pair since 2026-11-19, at the owner's
-  request (`strategy_accounts.symbol_risk_pct`, migration 0018): USDCAD 7%; NZDUSD,
-  USDCHF, USDJPY 6%; GBPJPY, EURJPY, CHFJPY 5%; all other pairs `risk_pct=0.75`,
-  as before. `max_risk_pct` is 7 and `max_margin_use_pct` 100, so
-  no trade is refused for margin unless the broker itself would refuse it. Every
+  READY verdict it does not have. `max_risk_pct` is 7 and `max_margin_use_pct` 100,
+  so no trade is refused for margin unless the broker itself would refuse it. Every
   other strategy is `enabled=false` on live. See
   [`docs/going-live.md`](docs/going-live.md).
-- **That is a bet on a strategy the evidence says loses.** Backtest -0.082R over
+- **The live engine sets each pair's risk itself** since 2026-12-27, at the owner's
+  request (in force once the VPS has pulled and the live engine has restarted):
+  0.40% to 0.75% of the account from the pair's own record, up after wins, down
+  after losses; above 0.75% only for a pair proven profitable over 100+ trades,
+  which none is (`engine/auto_risk.py`, `engine/pair_risk.py`). It writes
+  `strategy_accounts.symbol_risk_pct`, which the owner had set by hand to 5-7% on
+  seven pairs since 2026-11-19; `LIVE_AUTO_PAIR_RISK=false` gives the row back.
+  **It is not a prediction**: three ways of reading a pair's past were tested on
+  4,054 trades, and none told how its next trade ends.
+- **Live is a bet on a strategy the evidence says loses.** Backtest -0.082R over
   16 years, both halves negative; live -0.095R over 74 trades, -$66.00 by
   2026-12-23 (-$62.54 of it since the 2026-11-19 risk increase); demo +0.034R
   over 148, CI [-0.164, +0.240]. Live and its demo twins agree to 0.011R a
@@ -69,9 +75,10 @@ refusal is the product.
   signal older than 5 minutes, or stamped by a wrong clock, is not traded, and
   the news blackout is measured from the entry (it was an hour early). See "The rails added
   after the 2026-12-24 audit" in [`docs/safety-rails.md`](docs/safety-rails.md).
-  **The per-pair risk row itself was NOT changed** - that is still the owner's.
-  Replayed over 16 years (`scripts/replay_limits.py`), the middle year on $585
-  goes from -$335 to -$133; with those seven pairs at 0.75% it would be -$73.
+  Replayed (`scripts/replay_limits.py`, `scripts/pair_risk_test.py`), the middle
+  year on $585 goes from -$335 under the old rules to -$134 with 5-7% on seven
+  pairs, and to -$57 with each pair's record setting its risk. About six years in
+  seven still lose.
 - **Backtest figures dated before 2026-12-26 are too good** - by 0.038R a trade
   on `london_breakout_v1`, measured. The walk skipped the bar each trade was
   entered on. Do not quote them.
@@ -132,6 +139,7 @@ dashboard toggles and evaluator verdicts land on a live engine with no redeploy.
 - **Logs are per-account** (`logs/engine-<ACCOUNT_KEY>.log`). Two engines sharing a `RotatingFileHandler` corrupt it.
 - **Per-account engine state lives beside the logs and is never committed**: `logs/clock-<account>.json` (the broker's measured offset) and `logs/pause-<account>.json` (whether the engine is paused). A test must never write the pause file of a real account key - a bare `EngineLoop.__new__` loop has no pause file for exactly that reason.
 - **`None` from an MT5 read is a failure, not an empty answer.** `positions_get()` and `history_deals_get()` return `None` on an IPC stall; treat it as "nothing there" and the engine believes it is flat. Use `_fail_unless_empty` (`mt5_broker.py`).
+- **`config/pair_record.json` is what each pair's record starts from**, written by `scripts/pair_risk_test.py --write` from the 16-year replay. Real trades opened after its `until` are added on top, so never edit it by hand, and write it again only after a new `scripts/replay_limits.py --collect`.
 - **Screen results live in `config/screens.yaml`**, and READY needs `status: passed` there. Set it only after a pre-registered backtest has passed its own criteria.
 - **Indicators (`engine/indicators.py`) are hand-rolled** - EMA/ATR/ADX, dependency-free on purpose.
 - **Long history is read with `get_history`, never `get_candles`.** The broker's server switches UTC+3/UTC+2 with US daylight saving; `get_candles` applies today's offset to every bar, which is right for the engine's recent windows and an hour wrong across a switch. Backtests, autopsies and anything spanning weeks must use `get_history` (per-bar offsets, verified against the measured clock). Found 2026-11-03, after every london-breakout backtest had run part of each year an hour off.
@@ -148,7 +156,7 @@ dashboard toggles and evaluator verdicts land on a live engine with no redeploy.
 5. **Screen with `scripts/backtest.py` before the lab.** Minutes vs months.
 6. **Verify by exercising the real code path.** This repo has a history of green checks on broken things: `py_compile` passed on a *deleted* file; a backtest hardcoded to the wrong timeframes reported "no trades" instead of failing. Run the thing.
 7. **Run `python scripts/run_tests.py` before every deploy.** Nothing else re-checks the rails. One test had been failing on its own for a week before anyone ran it (a fixed date that aged past a threshold).
-8. **Never choose pairs, hours or sizes from a handful of live results.** The 2026-11-19 per-pair risk was set on 2-5 trades a pair and cost $51 on its next 12 trades; noise alone makes about half of all pairs look like winners on samples that small.
+8. **Never choose pairs, hours or sizes from a handful of live results.** The 2026-11-19 per-pair risk was set on 2-5 trades a pair and cost $51 on its next 12 trades; noise alone makes about half of all pairs look like winners on samples that small. Live's per-pair risk is automatic and narrow for that reason: do not widen its range or tune `engine/pair_risk.py` without a new pre-registered test.
 
 ## Running things locally
 

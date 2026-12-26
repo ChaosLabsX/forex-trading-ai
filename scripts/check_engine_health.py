@@ -208,12 +208,19 @@ def gate_report(
             per_pair = gate.symbol_risk_pct.get(name, {})
             if per_pair:
                 pairs = ", ".join(f"{symbol} {pct:g}%" for symbol, pct in sorted(per_pair.items()))
-                print(f"   {'':24} per pair: {pairs}")
+                print(f"   {'':24} per pair, {who_set_them(supabase, account['key'], name)}: {pairs}")
                 print(f"   {'':24} (each trade is then fitted to the daily budget, "
                       f"{settings.max_daily_loss_pct:g}% - engine default unless .env.live says otherwise)")
         else:
             print(f"   {name:24} blocked - {gate.blocked.get(name, 'not eligible')}")
     print()
+
+
+def who_set_them(supabase: SupabaseClient, account_key: str, strategy: str) -> str:
+    """The engine (engine/auto_risk.py) dates the risks it sets; a hand does not."""
+    rows = supabase.select("strategy_accounts", {"account_key": f"eq.{account_key}", "strategy_name": f"eq.{strategy}", "select": "symbol_risk_pct"})
+    at = (rows[0].get("symbol_risk_pct") or {}).get("_at") if rows else None
+    return f"by each pair's record (last changed {at})" if at else "set by hand"
 
 
 def activity(supabase: SupabaseClient, accounts: list[dict], known: list[str], days: int) -> None:

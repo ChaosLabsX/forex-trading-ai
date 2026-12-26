@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from engine import market_hours, review_scoring, trade_autopsy
+from engine.auto_risk import AutoRisk
 from engine.config import Settings
 from engine.core.interfaces.broker import OrderRefused
 from engine.core.interfaces.market_data import MarketDataUnavailable, SymbolUnavailableError
@@ -27,6 +28,7 @@ from engine.evaluator import ReadinessEvaluator
 from engine.gating import StrategyGate
 from engine.registry import EngineComposition
 from engine.reporting import (
+    PAIR_RISK_SET_BACK,
     account_unreadable,
     broker_back,
     broker_down,
@@ -37,6 +39,7 @@ from engine.reporting import (
     gate_changed,
     market_closed,
     market_opened,
+    next_risk,
     position_unowned,
     stop_protected,
     trade_closed,
@@ -236,6 +239,7 @@ class EngineLoop:
     _unsaved_trades: dict | None = None
     # A close-all in progress - see _emergency_close_all.
     _close_all: dict | None = None
+    _auto_risk: AutoRisk | None = None  # live only: each pair's risk from its record
 
     def __init__(
         self, engine: EngineComposition, supabase: SupabaseClient, settings: Settings | None = None
@@ -245,6 +249,8 @@ class EngineLoop:
         self._settings = settings or Settings()
         self._account_key = self._settings.account_key
         self._gate = StrategyGate(supabase, self._settings)
+        if self._settings.live_trading_enabled and self._settings.live_auto_pair_risk:
+            self._auto_risk = AutoRisk(supabase, self._settings)
         self._evaluator = ReadinessEvaluator(supabase, self._settings)
         self._connected = False
         self._backoff_index = 0
@@ -359,6 +365,8 @@ class EngineLoop:
                 f"PAUSED - kept from before the restart ({paused_since or 'time unknown'}). "
                 "No new trades until you press Resume."
             )
+        if self._refresh_pair_risk():
+            gate = self._gate.gate(known)  # with the risks just stored
         limits = self._limits_line(gate)
         if limits:
             detail.append(limits)
@@ -1320,7 +1328,7 @@ class EngineLoop:
                 self._with_risk_inputs(account_state),
                 open_positions,
                 broker,
-                risk_pct=self._gate.risk_pct_for(strategy_name, signal.symbol),
+                risk_pct=self._risk_pct_for(strategy_name, signal.symbol),
             )
         except Exception:
             logger.exception("risk engine failed validating %s %s", strategy_name, signal.symbol)
@@ -1673,6 +1681,7 @@ class EngineLoop:
                     strategy=row.get("strategy_name", ""),
                     account=self._account_label(),
                     exit_note=trade_autopsy.describe(autopsy),
+                    risk_note=self._next_risk_note(row.get("strategy_name", ""), row["symbol"]),
                 ),
             )
 
@@ -1777,6 +1786,51 @@ class EngineLoop:
         account = self._account()
         return account is not None and account.account_type == "live"
 
+    def _refresh_pair_risk(self) -> bool:
+        """Work out what each pair's next trade may risk from everything closed
+        so far, and store it. At start, after a live trade closes and before a
+        live signal is sized. False when risks are set by hand, or on the lab."""
+        if self._auto_risk is None or not self._is_live_engine():
+            return False
+        gate = self._gate.gate([s.name for s in self._engine.strategies])
+        now = datetime.now(timezone.utc)
+        for strategy in self._engine.strategies:
+            if strategy.name not in gate.eligible:
+                continue
+            found = gate.symbol_risk_pct.get(strategy.name, {})
+            by_hand = self._auto_risk.edited(strategy.name, found)
+            base = gate.risk_pct.get(strategy.name)
+            self._auto_risk.refresh(
+                strategy.name, strategy.instruments, self._settings.default_risk_pct if base is None else base, now
+            )
+            try:
+                if self._auto_risk.store(strategy.name, now, again=by_hand):
+                    logger.info("%s's pair risks stored; the registry had %s", strategy.name, found or "none")
+            except Exception:
+                # In force here all the same: the next trade is sized from memory.
+                logger.exception("could not store %s's pair risks - trying again with the next refresh", strategy.name)
+                continue
+            self._gate.note_symbol_risk(strategy.name, self._auto_risk.risks(strategy.name), PAIR_RISK_SET_BACK if by_hand else None)
+        return True
+
+    def _risk_pct_for(self, strategy_name: str, symbol: str) -> float | None:
+        """% of the account the trade being sized may risk."""
+        if self._refresh_pair_risk():
+            return self._auto_risk.risk_pct(strategy_name, symbol)
+        return self._gate.risk_pct_for(strategy_name, symbol)
+
+    def _next_risk_note(self, strategy_name: str, symbol: str) -> str | None:
+        """What the trade that has just closed did to its pair's risk. None on
+        the lab, with risks set by hand, or for a strategy that no longer trades."""
+        was = self._auto_risk.risks(strategy_name).get(symbol.upper()) if self._auto_risk is not None else None
+        try:
+            if not self._refresh_pair_risk() or was is None:
+                return None
+            return next_risk(symbol, was, self._auto_risk.risk_pct(strategy_name, symbol))
+        except Exception:
+            logger.exception("could not work out %s's next risk", symbol)  # never at the cost of the close alert
+            return None
+
     def _with_risk_inputs(self, account_state):
         """The pass's account snapshot plus what the live loss limits need:
         the risk open on the account right now, and the total made or lost
@@ -1870,6 +1924,11 @@ class EngineLoop:
         lines = ["limits: " + "  ·  ".join(bits)]
         for name in sorted(gate.eligible):
             per_pair = gate.symbol_risk_pct.get(name, {})
+            auto = self._auto_risk.risks(name) if self._auto_risk is not None else {}
+            if auto:
+                least, most = min(auto, key=auto.get), max(auto, key=auto.get)
+                lines.append(f"{name}: each pair's record sets its risk, now {auto[least]:.2f}% ({least}) to {auto[most]:.2f}% ({most})")
+                continue
             base = gate.risk_pct.get(name)
             text = f"{name}: {base:g}%" if base is not None else f"{name}: default {s.default_risk_pct:g}%"
             if per_pair:
@@ -1889,6 +1948,8 @@ class EngineLoop:
         changes = pop()
         if not changes:
             return
+        if self._refresh_pair_risk():
+            changes += pop()  # a pair's risk edited by hand has just been set back
         for line in changes:
             logger.warning("REGISTRY CHANGED: %s", line)
         if self._is_live_engine():

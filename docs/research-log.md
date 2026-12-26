@@ -170,7 +170,8 @@ months:
 | 0.40% on every trade | -$41 (-7%) | -$116 to +$47 | 16% | 0% |
 
 **What it means.**
-- `record` is built, as registered. It does what was asked: each pair's risk is
+- `record` is built, as registered (`engine/auto_risk.py`, starting from
+  `config/pair_record.json`). It does what was asked: each pair's risk is
   set without anyone touching it, up after wins and down after losses. It is not
   a prediction, and what it saves against the hand-set risks it saves by staking
   less.
