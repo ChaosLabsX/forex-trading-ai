@@ -1982,13 +1982,16 @@ class EngineLoop:
             self._unresolved_closes, self._unresolved_alerted = {}, set()
         ticket = row["mt5_ticket"]
         now = time.monotonic()
-        first = self._unresolved_closes.setdefault(ticket, now)
-        if first == now:
+        # New by membership, not by "first == now": Windows' clock moves in 15ms
+        # steps on Python 3.12, so two different passes can read the same time.
+        if ticket not in self._unresolved_closes:
+            self._unresolved_closes[ticket] = now
             logger.warning(
                 "trade %s (%s) is not in the broker's open positions and has no closing deal yet - "
                 "left OPEN, will re-check", ticket, row.get("symbol"),
             )
-        elif now - first >= UNRESOLVED_CLOSE_ALERT_SECONDS and ticket not in self._unresolved_alerted:
+        elif (now - self._unresolved_closes[ticket] >= UNRESOLVED_CLOSE_ALERT_SECONDS
+                and ticket not in self._unresolved_alerted):
             self._unresolved_alerted.add(ticket)
             _notify_all(
                 self._engine,

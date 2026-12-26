@@ -600,10 +600,16 @@ def main() -> int:
                         (supabase.trades[0]["status"], supabase.updates), ("OPEN", [])))
     alert_after = loop_mod.UNRESOLVED_CLOSE_ALERT_SECONDS
     loop_mod.UNRESOLVED_CLOSE_ALERT_SECONDS = 0
+    # On a clock that has not moved since the row was first seen: Windows' moves
+    # in 15ms steps on Python 3.12, which is how GitHub found this and this
+    # machine (3.13) did not.
+    real_clock, seen_at = loop_mod.time.monotonic, loop._unresolved_closes["77"]
+    loop_mod.time.monotonic = lambda: seen_at
     try:
         loop._reconcile_closed_trades(open_positions=[])
         loop._reconcile_closed_trades(open_positions=[])
     finally:
+        loop_mod.time.monotonic = real_clock
         loop_mod.UNRESOLVED_CLOSE_ALERT_SECONDS = alert_after
     passed.append(check("still unresolved past the limit: one alert, not one per pass",
                         len([m for m in sent if "CLOSE NOT CONFIRMED  ·  GBPUSD" in m]), 1))
