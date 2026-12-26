@@ -165,12 +165,18 @@ def main() -> int:
     passed.append(check("EURCHF: same trade as v1's logic", trade(run(crosses, "EURCHF", bars)),
                         trade(run(v1, "EURCHF", bars))))
     passed.append(check("EURCHF: it is a trade", run(crosses, "EURCHF", bars).signal is not None, True))
-    chf_news = [NewsEvent("SNB rate decision", TODAY + timedelta(hours=7, minutes=10), "CHF", "high")]
-    jpy_news = [NewsEvent("BoJ rate decision", TODAY + timedelta(hours=7, minutes=10), "JPY", "high")]
-    passed.append(check("EURCHF: a CHF high-impact event blacks it out",
-                        run(crosses, "EURCHF", bars, chf_news).signal, None))
+    # The breakout bar opens at 07:00 and closes at 08:00, which is when the
+    # order goes in - so 08:00 is what the blackout is measured from.
+    def news_at(hour, minute, currency="CHF"):
+        return [NewsEvent("rate decision", TODAY + timedelta(hours=hour, minutes=minute), currency, "high")]
+    passed.append(check("EURCHF, entry 08:00: a CHF release at 08:10 (ten minutes ahead) blacks it out",
+                        run(crosses, "EURCHF", bars, news_at(8, 10)).signal, None))
+    passed.append(check("...as does one at 07:45, a quarter of an hour before the entry",
+                        run(crosses, "EURCHF", bars, news_at(7, 45)).signal, None))
+    passed.append(check("...but not one at 07:10, fifty minutes gone (the old anchor blocked this one)",
+                        run(crosses, "EURCHF", bars, news_at(7, 10)).signal is not None, True))
     passed.append(check("EURCHF: a JPY event does not",
-                        run(crosses, "EURCHF", bars, jpy_news).signal is not None, True))
+                        run(crosses, "EURCHF", bars, news_at(8, 10, "JPY")).signal is not None, True))
 
     print("\nregistered, and loaded by the engine config")
     from engine.config import Settings

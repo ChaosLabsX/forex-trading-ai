@@ -14,7 +14,9 @@ from engine.sizing import size_position, smallest_placeable_lots
 logger = logging.getLogger("engine.risk")
 
 MAX_CONSECUTIVE_STOP_LOSSES = 3
-MAX_DAILY_LOSS_PCT = 3.0
+# The daily loss cap is Settings.max_daily_loss_pct (3.0 by default). It was a
+# constant here until 2026-12-26; it is a setting now because it is also the
+# size of the pre-trade risk budget (_risk_room), and the two must be one number.
 
 # Minutes either side of the broker's midnight to refuse entries in. The
 # strategies evaluate once per closed bar, so in practice this catches the
@@ -31,6 +33,15 @@ class DefaultRiskEngine(RiskEngine):
     capital; on the demo lab they would corrupt the very data the lab collects
     (see validate_signal). Both are computed from real MT5 deal history, not
     estimates.
+
+    The daily cap is also a BUDGET, checked before a live trade is sized: what
+    was lost today, plus what is still at risk in open positions, plus this
+    trade's own risk must fit inside it (_risk_room). A breaker that reads only
+    realised losses can refuse the trade AFTER the one that broke the cap, and
+    nothing else; with 5-7% a trade and two positions allowed, that let 15.41%
+    go on a "3%" day (2026-12-17). The same room is bounded by the live loss
+    budget (Settings.live_loss_budget_usd) - the total the live account may
+    lose while it trades on live_override.
 
     Then sizing, which depends on TEST_MODE:
       * TEST_MODE=true  -> the broker's minimum volume for that symbol, for the
@@ -134,12 +145,13 @@ class DefaultRiskEngine(RiskEngine):
                     ),
                 )
 
-            if account_state.balance > 0:
+            cap_pct = self._settings.max_daily_loss_pct
+            if cap_pct > 0 and account_state.balance > 0:
                 daily_loss_pct = -account_state.daily_pnl / account_state.balance * 100
-                if daily_loss_pct >= MAX_DAILY_LOSS_PCT:
+                if daily_loss_pct >= cap_pct:
                     return RiskDecision(
                         approved=False,
-                        reason=f"circuit breaker: daily loss {daily_loss_pct:.2f}% >= cap {MAX_DAILY_LOSS_PCT}%",
+                        reason=f"circuit breaker: daily loss {daily_loss_pct:.2f}% >= cap {cap_pct}%",
                     )
 
         if self._settings.test_mode:
@@ -177,9 +189,81 @@ class DefaultRiskEngine(RiskEngine):
         order = ApprovedOrder(signal=signal, lot_size=result.lots, approved_by="default_risk_engine")
         return RiskDecision(approved=True, reason=f"within risk limits (TEST_MODE, {result.reason})", order=order)
 
+    def _risk_room(self, account_state: AccountState) -> tuple[float | None, str, str | None]:
+        """How much more the live account may put at risk right now.
+
+        Returns (room, label, refusal). `room` is in account currency; None
+        means no limit applies (not a live engine, or both limits switched
+        off). `label` names the limit that binds, for the decision's reason.
+        `refusal` is set when nothing may be opened at all.
+
+        Two limits, the tighter one wins:
+
+          daily   capital x max_daily_loss_pct  - lost today - open risk
+          total   live_loss_budget_usd + P&L since go-live - open risk
+
+        Every input is known before this trade's outcome, and the rule runs on
+        live only, so the lab still records every signal - the same split as
+        the loss breakers above. `capital` is the smaller of balance and
+        equity (so broker credit and unrealised profit are not staked) plus
+        what was lost today (so the budget does not shrink as it is used).
+
+        Fails closed: if the open risk or the live record could not be read,
+        the answer is "no trade", never "no limit".
+        """
+        if not self._settings.live_trading_enabled:
+            return None, "", None
+        daily_pct = self._settings.max_daily_loss_pct
+        total_budget = self._settings.live_loss_budget_usd
+        if daily_pct <= 0 and total_budget <= 0:
+            return None, "", None
+
+        open_risk = account_state.open_risk
+        if open_risk is None:
+            return None, "", (
+                "risk budget: the risk already open on the account could not be worked out "
+                "(a position without a stop, or an unreadable tick value) - not adding to it"
+            )
+
+        rooms: list[tuple[float, str]] = []
+        if daily_pct > 0:
+            lost_today = max(0.0, -account_state.daily_pnl)
+            capital = min(account_state.balance, account_state.equity) + lost_today
+            budget = capital * daily_pct / 100.0
+            rooms.append((
+                budget - lost_today - open_risk,
+                f"daily risk budget {daily_pct:g}% (${budget:,.2f}): "
+                f"${lost_today:,.2f} lost today + ${open_risk:,.2f} open",
+            ))
+        if total_budget > 0:
+            lifetime = account_state.lifetime_pnl
+            if lifetime is None:
+                return None, "", (
+                    "live loss budget: the live record could not be read or is missing a trade, so "
+                    "the total lost so far is unknown - refusing to trade blind"
+                )
+            rooms.append((
+                total_budget + lifetime - open_risk,
+                f"live loss budget ${total_budget:,.2f}: {lifetime:+,.2f} since go-live "
+                f"+ ${open_risk:,.2f} open",
+            ))
+
+        room, label = min(rooms, key=lambda item: item[0])
+        if room <= 0:
+            hint = (
+                " - raise LIVE_LOSS_BUDGET_USD in .env.live to continue"
+                if label.startswith("live loss budget") else ""
+            )
+            return room, label, f"{label} - nothing left, no new trade{hint}"
+        return room, label, None
+
     def _size_live(
         self, signal: Signal, account_state: AccountState, broker: BrokerAdapter, risk_pct: float | None
     ) -> RiskDecision:
+        room, room_label, refusal = self._risk_room(account_state)
+        if refusal is not None:
+            return RiskDecision(approved=False, reason=refusal)
+
         # A per-strategy override can lower risk but never raise it past the
         # account-wide ceiling - one bad row must not become an outsized bet.
         effective = risk_pct if risk_pct is not None else self._settings.default_risk_pct
@@ -197,8 +281,14 @@ class DefaultRiskEngine(RiskEngine):
         if limits is None:
             return RiskDecision(approved=False, reason=f"broker knows no symbol {signal.symbol}")
 
+        # THE ACCOUNT'S OWN MONEY. Equity also holds broker credit and floating
+        # profit; neither is the owner's to lose. The live account's logged
+        # figures only reconcile if about $170 of its ~$760 equity in December
+        # was credit, so "7%" was nearer 10% of real money. Same base as the
+        # daily budget (_risk_room).
+        capital = min(account_state.balance, account_state.equity)
         result = size_position(
-            equity=account_state.equity,
+            equity=capital,
             risk_pct=effective,
             entry_price=signal.entry_price,
             stop_loss=signal.stop_loss,
@@ -229,7 +319,7 @@ class DefaultRiskEngine(RiskEngine):
                     reason=f"price {live} is already past the stop {signal.stop_loss:.5f} - not entering",
                 )
             at_live = size_position(
-                equity=account_state.equity,
+                equity=capital,
                 risk_pct=effective,
                 entry_price=live,
                 stop_loss=signal.stop_loss,
@@ -245,6 +335,37 @@ class DefaultRiskEngine(RiskEngine):
                     at_live,
                     reason=f"{at_live.reason} - sized from the live price {live}, "
                            f"not the signal's {signal.entry_price}",
+                )
+
+        # FIT THE RISK BUDGET. The trade is sized; now it has to fit in what the
+        # daily cap and the live loss budget leave (_risk_room). Sized DOWN to
+        # fit rather than refused, so a signal is skipped only when what is left
+        # cannot buy the broker's minimum lot. Measured on the wider of the two
+        # stop distances (signal price, live price), so the fitted size can
+        # only err small. This can only ever shrink a position.
+        distance = abs(signal.entry_price - signal.stop_loss)
+        if live is not None:
+            distance = max(distance, abs(live - signal.stop_loss))
+        worst_risk = result.lots * distance * limits.value_per_price_per_lot
+        if room is not None and worst_risk > room:
+            fitted = size_position(
+                equity=room,
+                risk_pct=100.0,
+                entry_price=signal.stop_loss + distance,
+                stop_loss=signal.stop_loss,
+                limits=limits,
+            )
+            if fitted.lots is None or fitted.lots <= 0:
+                return RiskDecision(
+                    approved=False,
+                    reason=f"{room_label} leaves ${room:,.2f} - less than the minimum lot "
+                           f"risks on this stop, no trade",
+                )
+            if fitted.lots < result.lots:
+                result = replace(
+                    fitted,
+                    reason=f"{room_label} leaves ${room:,.2f} - sized down from {result.lots} to "
+                           f"{fitted.lots} lots (${fitted.risk_amount:,.2f} at risk)",
                 )
 
         # Margin check: sizing bounds the LOSS, not the capital committed. A

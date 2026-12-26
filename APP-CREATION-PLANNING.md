@@ -304,7 +304,7 @@ trading has run for a while.*
 
 **Phase 6 — VPS deployment + live-readiness checklist** — VPS provisioned, deployment scripted, execution pending on the user
 User provisioned the VPS: InterServer Windows Cloud Compute, 4 slices
-(2 cores/8GB/160GB SSD), $20/month, Hyper-V, IP `162.220.166.12`.
+(2 cores/8GB/160GB SSD), $20/month, Hyper-V, IP in `private/access-notes.md`.
 
 **Corrected the process-supervision approach before implementing it** (per the
 standing instruction to flag a better decision before proceeding, not just
@@ -388,7 +388,7 @@ Dashboard redesigned (2026-07-13): full login gate (DB-enforced via migration
 mobile-responsive tables that collapse to stacked cards below 700px.
 
 **Phase 6 complete (2026-07-13): the engine is live and autonomous on the
-VPS.** VPS provisioned (InterServer, 4 slices, $20/month, `162.220.166.12`),
+VPS.** VPS provisioned (InterServer, 4 slices, $20/month, in `private/access-notes.md`),
 deployment automated via `infra/vps-bootstrap.ps1` +
 `infra/setup-scheduled-tasks.ps1`, with a corrected process-supervision
 approach (Task Scheduler + auto-login, not NSSM - see the Phase 6 section

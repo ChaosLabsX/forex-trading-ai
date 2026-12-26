@@ -10,7 +10,7 @@ InterServer Windows Cloud Compute, 4 slices (2 cores / 8GB RAM / 160GB SSD),
 $20/month, Hyper-V platform.
 
 - Hostname: `vps3493451.trouble-free.net`
-- IP: `162.220.166.12`
+- IP: in `private/access-notes.md`
 - Connect via Windows' built-in Remote Desktop Connection (`mstsc`) to that
   IP, using the credentials from InterServer's control panel.
 

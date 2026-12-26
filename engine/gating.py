@@ -88,6 +88,50 @@ class Gate:
     # (strategy_accounts.symbol_risk_pct, migration 0018). A pair not listed
     # uses the strategy's risk_pct.
     symbol_risk_pct: dict[str, dict[str, float]] = field(default_factory=dict)
+    # False when this gate blocks only because the registries could not be READ
+    # (Supabase down). It blocks just the same, but nothing was decided or
+    # changed, so it is never compared with - see StrategyGate._record_changes.
+    readable: bool = True
+
+
+def _pct(value: float | None) -> str:
+    return "default" if value is None else f"{value:g}%"
+
+
+def diff_gates(old: "Gate", new: "Gate") -> list[str]:
+    """What changed for the STRATEGIES between two reads of the registries, one
+    plain line each. Both gates must carry strategy settings: an account-wide
+    block has none (StrategyGate._record_changes sees to that).
+
+    A change to who may trade, or to how much a trade risks, reaches a running
+    engine within a minute - which is the point of the registries, and also
+    meant that the edit separating -$3.46 over 38 live trades from -$62.54
+    over 36 (2026-11-19, risk 0.75% -> 5-7% on seven pairs) produced no message
+    at all. The engine now says what it has just started obeying, so a slip of
+    the hand, a stale browser tab or someone else's login is heard about before
+    the next trade rather than in it. Pure: no I/O, so it is testable alone.
+    """
+    lines: list[str] = []
+    for name in sorted(set(old.blocked) | set(new.blocked) | set(old.eligible) | set(new.eligible)):
+        was, now = name in old.eligible, name in new.eligible
+        if was and not now:
+            lines.append(f"{name}: no longer trades here ({new.blocked.get(name, 'not eligible')})")
+        elif now and not was:
+            lines.append(f"{name}: NOW ELIGIBLE to trade here")
+    for name in sorted(set(old.risk_pct) | set(new.risk_pct)):
+        before, after = old.risk_pct.get(name), new.risk_pct.get(name)
+        if before != after:
+            lines.append(f"{name}: risk {_pct(before)} -> {_pct(after)}")
+    for name in sorted(set(old.symbol_risk_pct) | set(new.symbol_risk_pct)):
+        before, after = old.symbol_risk_pct.get(name, {}), new.symbol_risk_pct.get(name, {})
+        for symbol in sorted(set(before) | set(after)):
+            if before.get(symbol) != after.get(symbol):
+                lines.append(
+                    f"{name}: {symbol} risk "
+                    f"{_pct(before.get(symbol)) if symbol in before else 'strategy default'} -> "
+                    f"{_pct(after.get(symbol)) if symbol in after else 'strategy default'}"
+                )
+    return lines
 
 
 def parse_symbol_risk(raw: object, strategy_name: str) -> dict[str, float]:
@@ -119,6 +163,11 @@ class StrategyGate:
         self._account: AccountInfo | None = None
         self._cache: Gate | None = None
         self._fetched_at = 0.0
+        # Changes seen since the loop last asked (pop_changes), and what the
+        # next read is compared with - see _record_changes.
+        self._changes: list[str] = []
+        self._last_read: Gate | None = None  # the last gate that was actually read
+        self._last_settings: Gate | None = None  # ...and the last that carried strategy settings
 
     # ---------------------------------------------------------------- account
 
@@ -192,16 +241,64 @@ class StrategyGate:
         if not force and self._cache is not None and (time.monotonic() - self._fetched_at) < CACHE_TTL_SECONDS:
             return self._cache
         gate = self._compute(known)
+        self._record_changes(gate)
         self._cache = gate
         self._fetched_at = time.monotonic()
         return gate
 
+    def _record_changes(self, gate: Gate) -> None:
+        """Queue what changed since the registries were last actually READ.
+
+        A failed read blocks everything but changes nothing. Compared with, it
+        announced one 503 as "risk 0.75% -> default, USDCAD risk 7% -> strategy
+        default, ..." and its recovery as the same lines backwards - and an
+        alert that cries wolf is one nobody reads on the day it matters. An
+        account-wide block carries no per-strategy settings either, so those
+        are compared with the last gate that had them: an edit made while the
+        account was disabled is reported when it is enabled again. The first
+        read has nothing to compare with; ENGINE STARTED states what is in
+        force then."""
+        if not gate.readable:
+            return
+        before, self._last_read = self._last_read, gate
+        if before is not None and before.account_block != gate.account_block:
+            self._changes.append(
+                f"account: {gate.account_block}" if gate.account_block else "account: no longer blocked"
+            )
+        if gate.account_block:
+            return
+        settings_before, self._last_settings = self._last_settings, gate
+        if settings_before is not None:
+            self._changes.extend(diff_gates(settings_before, gate))
+
+    def pop_changes(self) -> list[str]:
+        """Registry changes noticed since the last call, oldest first."""
+        changes, self._changes = self._changes, []
+        return changes
+
     def _compute(self, known: list[str]) -> Gate:
-        account = self.account()
-        if account is None:
+        # The account row is read FRESH every time. `enabled` on it is guard 2
+        # of the four live guards, and it used to be read once per process
+        # (account() caches the row, for identity), so accounts.enabled = false
+        # stopped nothing until the engine was restarted - while the health
+        # check, which builds a new gate, already reported the account as
+        # blocked. A guard that needs a restart to take effect is not a guard.
+        # One small request a pass; it fails closed like the read below.
+        try:
+            rows = self._supabase.select("accounts", {"key": f"eq.{self._account_key}"})
+        except Exception:
+            logger.exception("failed to read account %s - blocking to stay safe", self._account_key)
+            return self._all_blocked(
+                known, f"account '{self._account_key}' could not be read - refusing to trade blind", readable=False
+            )
+        if not rows:
             return self._all_blocked(
                 known, f"account '{self._account_key}' is not registered in the accounts table"
             )
+        row = rows[0]
+        account = self._account = AccountInfo(
+            key=row["key"], label=row["label"], account_type=row["account_type"], enabled=row["enabled"]
+        )
         if not account.enabled:
             return self._all_blocked(known, f"account '{account.key}' is disabled")
         if account.is_live and not self._settings.live_trading_enabled:
@@ -220,7 +317,9 @@ class StrategyGate:
             }
         except Exception:
             logger.exception("failed to read strategy registries - blocking to stay safe")
-            return self._all_blocked(known, "strategy registry unreadable - refusing to trade blind")
+            return self._all_blocked(
+                known, "strategy registry unreadable - refusing to trade blind", readable=False
+            )
 
         eligible: set[str] = set()
         blocked: dict[str, str] = {}
@@ -254,5 +353,5 @@ class StrategyGate:
         return self._cache.risk_pct.get(strategy_name)
 
     @staticmethod
-    def _all_blocked(known: list[str], reason: str) -> Gate:
-        return Gate(frozenset(), {name: reason for name in known}, reason, {})
+    def _all_blocked(known: list[str], reason: str, readable: bool = True) -> Gate:
+        return Gate(frozenset(), {name: reason for name in known}, reason, {}, readable=readable)

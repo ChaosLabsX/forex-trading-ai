@@ -74,7 +74,7 @@ class LondonBreakoutStrategy(StrategyPlugin):
                 None, f"outside the London-open trigger window (bar hour {as_of.hour:02d}:00 UTC)"
             )
 
-        blackout = news_blackout(context, as_of)
+        blackout = news_blackout(context, latest)
         if blackout:
             return StrategyEvaluation(None, blackout)
 

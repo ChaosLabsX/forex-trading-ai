@@ -203,6 +203,14 @@ def gate_report(
             risk = gate.risk_pct.get(name)
             risk_text = f"{risk}%" if risk is not None else f"{settings.default_risk_pct}% (default)"
             print(f"   {name:24} ELIGIBLE - will place real orders  |  risk {risk_text}")
+            # Per-pair overrides, which this line used to leave out: it printed
+            # "risk 0.75%" for a strategy trading seven pairs at 5-7%.
+            per_pair = gate.symbol_risk_pct.get(name, {})
+            if per_pair:
+                pairs = ", ".join(f"{symbol} {pct:g}%" for symbol, pct in sorted(per_pair.items()))
+                print(f"   {'':24} per pair: {pairs}")
+                print(f"   {'':24} (each trade is then fitted to the daily budget, "
+                      f"{settings.max_daily_loss_pct:g}% - engine default unless .env.live says otherwise)")
         else:
             print(f"   {name:24} blocked - {gate.blocked.get(name, 'not eligible')}")
     print()

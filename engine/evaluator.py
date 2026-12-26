@@ -16,6 +16,9 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
+
+import yaml
 
 from engine import stats as stats_mod
 from engine.config import Settings
@@ -88,6 +91,46 @@ def classify(stats: TradeStats, settings: Settings) -> tuple[str, str]:
     return ALMOST_READY, f"expectancy {expectancy:+.3f}R is positive but " + "; ".join(missing)
 
 
+SCREENS_PATH = Path(__file__).resolve().parent.parent / "config" / "screens.yaml"
+SCREEN_PASSED = "passed"
+
+
+def load_screens(path: Path = SCREENS_PATH) -> dict[str, dict]:
+    """strategy name -> {"status", "ref"} from config/screens.yaml.
+
+    Unreadable or missing means "nothing has passed", which is the safe
+    reading: READY then cannot be granted until the file is back."""
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        screens = data.get("screens") or {}
+        return {str(name): dict(entry or {}) for name, entry in screens.items()}
+    except Exception:
+        logger.exception("could not read %s - no strategy can be READY until it is readable", path)
+        return {}
+
+
+def apply_screen(verdict: str, reason: str, screen: dict | None) -> tuple[str, str]:
+    """READY needs a passed backtest screen as well as the demo verdict.
+
+    The demo lab can only say what a hundred or so recent trades did. A
+    backtest of thousands that FAILED is far stronger evidence, and until
+    2026-12-26 nothing let it speak: the verdict read demo trades alone. This
+    caps READY at "almost ready" unless config/screens.yaml records a passed,
+    pre-registered screen for the strategy. It only ever lowers a verdict - a
+    passed screen promotes nothing by itself - so the bar is raised, never
+    lowered. Verdicts below READY are returned untouched."""
+    if verdict != READY:
+        return verdict, reason
+    status = str((screen or {}).get("status") or "none").lower()
+    if status == SCREEN_PASSED:
+        return verdict, reason
+    ref = str((screen or {}).get("ref") or "no entry in config/screens.yaml")
+    what = "FAILED" if status == "failed" else "has not been passed"
+    return ALMOST_READY, (
+        f"{reason} - but READY also needs a passed backtest screen, and this strategy's {what} ({ref})"
+    )
+
+
 class ReadinessEvaluator:
     """Recomputes every strategy's stats and verdict from Supabase.
 
@@ -98,6 +141,9 @@ class ReadinessEvaluator:
     def __init__(self, supabase: SupabaseClient, settings: Settings) -> None:
         self._supabase = supabase
         self._settings = settings
+        # Read once per process: a screen result changes with a commit and a
+        # restart, never under a running engine.
+        self._screens = load_screens()
 
     def run(self, on_change=None) -> list[Evaluation]:
         try:
@@ -159,6 +205,7 @@ class ReadinessEvaluator:
 
         computed = stats_mod.compute(r_values, net)
         verdict, reason = classify(computed, self._settings)
+        verdict, reason = apply_screen(verdict, reason, self._screens.get(strategy_name))
         return Evaluation(strategy_name, account_key, computed, verdict, reason)
 
     def _persist_snapshot(self, evaluation: Evaluation) -> None:

@@ -41,6 +41,12 @@ Recomputed every `evaluation_interval_minutes` (30). **READY requires all of:**
 - a bootstrap **95% CI on expectancy entirely above zero**
 - profit factor ≥ `readiness_min_profit_factor` (1.2)
 - max drawdown ≤ `readiness_max_drawdown_r` (15R)
+- **a passed backtest screen** recorded in `config/screens.yaml` (since
+  2026-12-26). The demo verdict alone could promote a strategy whose backtest
+  had failed over thousands of trades; now anything but `status: passed`
+  caps the verdict at `almost_ready` and says why
+  (`engine/evaluator.py::apply_screen`). Nothing has passed a screen, so
+  nothing can be READY until a pre-registered backtest does.
 
 Below that: `almost_ready` if expectancy is positive but unproven, else
 `not_ready`.

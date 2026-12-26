@@ -183,7 +183,10 @@ export function useAccountTrades(accountKey: string | null) {
         .eq("status", "CLOSED")
         .order("closed_at", { ascending: false })
         .range(from, from + PAGE - 1);
-      if (error || !data) break;
+      if (error || !data) {
+        setLoading(false);
+        return; // a partial total is worse than the last complete one
+      }
       all.push(...(data as Trade[]));
       if (data.length < PAGE) break;
     }

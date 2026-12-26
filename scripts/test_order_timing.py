@@ -148,6 +148,10 @@ def main() -> int:
             "break"),
     )
     loop = bare_loop(_paused=False, _engine=types.SimpleNamespace(strategies=[strategy]),
+                     # a fixed past bar: the stale-signal guard is not what this checks
+                     _settings=Settings(_env_file=None, max_signal_age_seconds=0),
+                     _supabase=types.SimpleNamespace(select=lambda table, filters: []),
+                     _account_key="test",
                      _gate=types.SimpleNamespace(gate=lambda names: Gate(frozenset({"london_breakout_v1"}), {}, None)),
                      _logged_blocks={}, _last_evaluated_bar={}, _ticket_owner={}, _opened_this_pass=[],
                      _pending_reviews=[])
@@ -160,7 +164,10 @@ def main() -> int:
         loop._evaluate_strategies(symbol, bars, object(), [], ())
     passed.append(check("during the pass: both orders, no review yet", events, [("order", "EURGBP"), ("order", "GBPJPY")]))
     loop._run_pending_reviews()
-    passed.append(check("after it: both reviews, in order", events[2:], [("review", "EURGBP"), ("review", "GBPJPY")]))
+    passed.append(check("one review per tick, so stops and close-all are looked at in between",
+                        (events[2:], len(loop._pending_reviews)), ([("review", "EURGBP")], 1)))
+    loop._run_pending_reviews()
+    passed.append(check("the next tick: the second review, in order", events[2:], [("review", "EURGBP"), ("review", "GBPJPY")]))
     passed.append(check("the queue is empty afterwards", loop._pending_reviews, []))
 
     print("\nsizing: never more lots than planned, never more risk than the setting")

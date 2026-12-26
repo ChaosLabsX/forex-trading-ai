@@ -33,3 +33,18 @@ Illustrator/
 # be adopted as a starting offset on a machine that never took it - which is
 # the exact class of silent mis-timestamping the whole module exists to stop.
 logs/clock-*.json
+
+# Whether an engine was paused, remembered between restarts
+# (logs/pause-<account>.json, see engine/loop.py::pause_state_path).
+# Machine-local for the same reason: a pulled copy would pause - or, worse,
+# un-pause - an engine on a machine where nobody pressed anything.
+logs/pause-*.json
+
+# Local copies of the trading tables (scripts/backup_tables.py). Account data:
+# never committed.
+backups/
+
+# Notes that must not be public. THIS REPOSITORY IS PUBLIC: anything about how
+# to reach the VPS or the accounts, and any list of unfixed weaknesses, goes
+# here and never into docs/.
+private/

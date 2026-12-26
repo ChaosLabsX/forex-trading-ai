@@ -14,7 +14,7 @@ page plus [`safety-rails.md`](safety-rails.md) is all you need.
 
 | | |
 |---|---|
-| Account | `icmarkets-live`, IC Markets, MT5 **#8050468** |
+| Account | `icmarkets-live`, IC Markets |
 | Funded | **$200** |
 | Trading | `london_breakout_v1` **only** - every other strategy is `enabled=false` on live |
 | Risk | per pair since 2026-11-19 (`symbol_risk_pct`): USDCAD 7%; NZDUSD, USDCHF, USDJPY 6%; GBPJPY, EURJPY, CHFJPY 5%; every other pair `risk_pct = 0.75`, as before. Chosen by the owner from each pair's live result (1-5 trades each) |
@@ -61,10 +61,11 @@ ignoring `risk_pct`. The engine refuses to start that way
 
 ## Sizing (`engine/sizing.py`)
 
-Risk a % of equity per trade, derived from the distance to the stop:
+Risk a % of the account's own money per trade, derived from the distance to the stop:
 
 ```
-budget       = equity × risk_pct / 100
+capital      = the smaller of balance and equity   (credit and floating profit are not staked)
+budget       = capital × risk_pct / 100
 loss_per_lot = |entry − stop| × value_per_price_per_lot   (from MT5 symbol_info)
 lots         = floor(budget / loss_per_lot / volume_step) × volume_step
 ```
@@ -100,6 +101,24 @@ pairs it lists, e.g. `{"USDCAD": 7}` (`engine/gating.py`; tested by
 `scripts/test_symbol_risk.py`). Every value is clamped to `max_risk_pct` (7%,
 raised from 2% on 2026-11-19), so a bad row can never become an outsized bet.
 
+## Loss limits (since 2026-12-26)
+
+Three limits stand between a setting and the account. All are live-only and
+all are in `.env.live` if you want to change them (defaults shown).
+
+| Limit | Default | What it does |
+|---|---|---|
+| `MAX_DAILY_LOSS_PCT` | 3.0 | A **budget, checked before a trade is sized**: lost today + risk still open + this trade's risk must fit in 3% of the smaller of balance and equity. A trade that does not fit is sized down to what is left. |
+| `LIVE_LOSS_BUDGET_USD` | 200 | Total realised loss since go-live + open risk. At the limit nothing new opens; raise the number to continue. |
+| `MAX_CONCURRENT_TRADES` | 2 | As before. |
+
+**What that means for the per-pair risk above.** A pair set to 5-7% is sized
+at 5-7% and then fitted to the daily budget, so it trades at 3% at most - less
+if something is already open or lost that day. The 0.75% pairs are untouched.
+To risk more than 3% on one trade, raise `MAX_DAILY_LOSS_PCT` deliberately;
+the engine will no longer do it by accident. Every refusal and every
+size-down is written to `signals.risk_reason` and sent to Telegram.
+
 ## Adding another strategy to live
 
 1. **Prefer waiting for `readiness = 'ready'`.** You get a Telegram promotion
@@ -110,7 +129,7 @@ raised from 2% on 2026-11-19), so a bad row can never become an outsized bet.
    `icmarkets-live`). Start at the smallest thing that can trade.
 3. **Open guard 3** for that one strategy - the dashboard toggle.
 4. **Verify on its first real trade.** Watch for the Telegram `OPENED · LIVE`
-   alert, check the lot size against `equity × risk_pct / (stop distance × tick
+   alert, check the lot size against `min(balance, equity) × risk_pct / (stop distance × tick
    value)`, and confirm `risk_reason` shows risk-based sizing rather than
    `TEST_MODE`.
 
@@ -120,8 +139,15 @@ Any one of these stops live trading immediately:
 
 - Dashboard → toggle the strategy off on the live account (guard 3).
 - Dashboard → **Pause trading** on the live engine - stops new trades, leaves
-  open positions alone; MT5 still enforces their stops server-side.
-- Dashboard → **Emergency close all** on the live engine - closes everything now.
+  open positions alone; MT5 still enforces their stops server-side. **The
+  pause survives restarts** (since 2026-12-26): it is kept in
+  `logs/pause-icmarkets-live.json` on the VPS until you press Resume.
+- Dashboard → **Emergency close all** on the live engine - closes everything
+  now **and pauses the engine**, so the next bar cannot reopen it. Telegram
+  reports what closed and names anything that did not. Press Resume to trade
+  again.
+- `update accounts set enabled = false where key = 'icmarkets-live'` (guard
+  2) - now takes effect within about 30 seconds; it used to need a restart.
 - `LIVE_TRADING_ENABLED=false` in `.env.live`, then restart the live engine
   (guard 1, account-wide).
 

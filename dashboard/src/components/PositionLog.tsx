@@ -1,44 +1,15 @@
 import { useMemo } from "react";
 import type { Trade } from "../types";
 import { fmtDateTime, fmtMoney, fmtPrice } from "../lib/format";
+import { MIN_FOR_AVERAGE, bySymbol, rOf as rMultiple } from "../lib/risk";
 import { useShowMore } from "../lib/useShowMore";
 
 const INITIAL_ROWS = 10;
 const STEP_ROWS = 25;
 
-/** Result as a multiple of what the trade risked, so a -1.00R stop-out reads
- * the same on a $200 account as on a $200k one. Money answers "what did this
- * cost"; R answers "was this a normal loss or an abnormal one", which is the
- * question a row-by-row log is actually for.
- *
- * risk_amount is captured at open from the INITIAL stop, so trailing never
- * rewrites the denominator. Missing on trades that predate that column - shown
- * as an em dash rather than computed from the current stop, which would give a
- * confident-looking wrong number. */
-function rMultiple(t: Trade): number | null {
-  if (!t.risk_amount || t.realized_pnl === null) return null;
-  return t.realized_pnl / t.risk_amount;
-}
-
 function tone(value: number | null): string {
   if (value === null) return "";
   return value > 0 ? "pnl-pos" : value < 0 ? "pnl-neg" : "";
-}
-
-type SymbolRow = { symbol: string; trades: number; net: number };
-
-/** Per-symbol totals over the same period, best first. Exactly derivable from
- * the rows above it, so the two can never disagree. */
-function bySymbol(trades: Trade[]): SymbolRow[] {
-  const rows = new Map<string, SymbolRow>();
-  for (const t of trades) {
-    if (t.realized_pnl === null) continue;
-    const row = rows.get(t.symbol) ?? { symbol: t.symbol, trades: 0, net: 0 };
-    row.trades += 1;
-    row.net += t.realized_pnl;
-    rows.set(t.symbol, row);
-  }
-  return [...rows.values()].sort((a, b) => b.net - a.net);
 }
 
 /** Every closed position in the selected period, one row each.
@@ -131,6 +102,7 @@ export function PositionLog({ trades }: { trades: Trade[] }) {
         <>
           <div className="pnl-log-head pnl-log-head-sub">
             <h3 className="pnl-log-title">By symbol</h3>
+            <span className="pnl-log-count">in name order, not by result</span>
           </div>
           <div className="table-scroll">
             <table className="rtable">
@@ -138,7 +110,10 @@ export function PositionLog({ trades }: { trades: Trade[] }) {
                 <tr>
                   <th>Symbol</th>
                   <th>Trades</th>
+                  <th>Risked</th>
                   <th>Net</th>
+                  <th>Average R</th>
+                  <th>95% range</th>
                 </tr>
               </thead>
               <tbody>
@@ -148,16 +123,30 @@ export function PositionLog({ trades }: { trades: Trade[] }) {
                       {s.symbol}
                     </td>
                     <td className="cell-num" data-label="Trades">
-                      {s.trades}
+                      {s.n}
+                    </td>
+                    <td className="cell-num" data-label="Risked">
+                      ${s.risked.toFixed(2)}
                     </td>
                     <td className={`cell-num ${tone(s.net)}`} data-label="Net">
-                      <strong>{fmtMoney(s.net)}</strong>
+                      {fmtMoney(s.net)}
+                    </td>
+                    <td className="cell-num" data-label="Average R">
+                      {s.meanR !== null ? `${s.meanR >= 0 ? "+" : ""}${s.meanR.toFixed(2)}R` : "—"}
+                    </td>
+                    <td className="cell-num" data-label="95% range">
+                      {s.low !== null && s.high !== null ? `${s.low.toFixed(2)} to ${s.high.toFixed(2)}` : "too few to tell"}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          <p className="pnl-note">
+            Under {MIN_FOR_AVERAGE} trades a pair&apos;s result is chance: about half of all pairs show a
+            profit after two to five trades of a strategy that loses. It is no reason to raise or
+            lower a pair&apos;s risk.
+          </p>
         </>
       )}
     </div>

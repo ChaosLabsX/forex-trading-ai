@@ -9,6 +9,17 @@ commission), entries filled at the next bar's open, and judged by a bootstrap
 
 ## Verdict so far: no demonstrated edge. Nothing is Ready.
 
+**2026-12-26: the one signal this log called real was a fault in the
+backtest.** It never looked at the hour each trade was entered in. Repaired
+and re-run, mean reversion at H1 earns nothing before costs: -0.005R on FX
+over 6,057 trades (recorded +0.041R), -0.002R on six stock indices over 6,197
+(recorded +0.048R). `london_breakout_v1` over 16 years is -0.081R net, CI
+[-0.109, -0.054], and -0.007R before costs. No verdict changes, because every
+test had failed. What changes is why: there was no edge for costs to eat.
+**Every backtest figure dated before 2026-12-26 is from the old backtest.**
+
+As it stood before that:
+
 Six strategies, five mechanisms, ~37,000 simulated trades, 3-12.7 years of real
 history per instrument. Not one produced an edge that survives retail costs.
 The one funded on live, `london_breakout_v1`, has now been backtested exactly as
@@ -42,6 +53,303 @@ before it, 2015-2026 out of sample - failed on 2026-12-08:
 - the trades it kept made +0.014R over 1,708, CI [-0.041, +0.069];
 - it lifted the strategy ~0.06R a trade, in both halves;
 - but only to break-even (next).
+
+## 2026-12-26 - Pre-registered: does month-end rebalancing still move US500 since the paper's data ended?
+
+Written before any price or yield for this test has been loaded.
+
+**Why this one.** The owner asked for the best-evidenced opportunity to be
+found and tested. Of everything read, this has the strongest combination of
+what the log asks for: information that is not a price pattern on the traded
+instrument, a named counterparty who must keep trading, and - rare - years of
+data the authors never saw.
+
+- Harvey, Mazzoleni & Melone, "The Unintended Consequences of Rebalancing"
+  (NBER working paper 33554, 2025; read in the version EDHEC hosts). Pension
+  and target-date funds hold fixed weights, so after stocks beat bonds they
+  must sell stocks and buy bonds, most of them near month-end. From 1997-09-10
+  to 2023-03-17 stocks fell ~17bp against bonds the day after a
+  one-standard-deviation overweight, and a strategy trading ahead of the flow
+  earned 10.2% a year at 9.2% volatility: Sharpe 1.11, before costs.
+- **Their sample ends 2023-03-17.** No published result on later data was
+  found, for or against. 2023-03-20 to today is out of sample for everyone.
+- Against it: the paper has been public since March 2025 and is widely
+  written up, the trade is easy, and two crises supply much of the return
+  (Sharpe 0.90 without them). Published anomalies lose about a quarter of
+  their size out of sample and more than half after publication (McLean &
+  Pontiff, *Journal of Finance* 2016).
+
+**The rules, theirs, fixed now** (Appendix B and Section 4;
+`scripts/rebalancing_test.py`):
+
+- A 60/40 portfolio of S&P 500 and 10-year notes whose stock weight drifts
+  with the day's returns. **Threshold** signal: the overweight against 60% of
+  a portfolio put back to 60/40 the day after it strays more than d, averaged
+  over d = 0.0%, 0.1% ... 2.5%. **Calendar** signal: the same for one put back
+  only on the last business day of each month.
+- Position held over the NEXT day, as a share of capital: the average of
+  (a) -Threshold / 1.5% and (b) in the last five business days of a month,
+  -sign(Calendar); on the first business day of the next, +sign(Calendar four
+  days before), for the reversal; zero otherwise.
+- Return: position x (S&P 500 return - 10-year note return).
+
+**The data.** US500 daily closes from this broker (17:00 New York). The
+10-year note from the Federal Reserve's daily constant-maturity yield (FRED
+DGS10), as the return of a par bond held one day - the authors use the same
+source for their own pre-1997 test.
+
+**The replication check, before the test is read.** On the years this data
+shares with the paper's sample, the strategy's Sharpe must be at least 0.6. If
+it is not, the replication is wrong or this data cannot carry it, and the
+out-of-sample number is void rather than a verdict.
+
+**The test: 2023-03-20 to 2026-12-24, run once.** Two versions, both on the
+same days:
+
+- **A, the effect:** the paper's strategy, both legs, before costs.
+- **B, what could be traded here:** the US500 leg alone (this broker has no
+  continuous 10-year note), net of a 0.5-point spread (as measured
+  2026-11-17) on every change of position and of this broker's overnight
+  financing at today's swap rates.
+
+**Pass criteria.** Mean daily return with a 95% CI entirely above zero -
+resampling whole MONTHS, because one month-end is one bet - AND positive in
+both chronological halves. A alone passing means a real effect that cannot be
+reached from here. Only A and B together make a candidate for the demo lab.
+Anything less is a fail, recorded and not adjusted: no other threshold grid,
+no "last three days", no "calendar part only", no start year.
+
+**Prediction.** At the published Sharpe, 3.75 years give an expected t of 2.1,
+so an undecayed effect passes A only about half the time. With ordinary decay
+the Sharpe is 0.5-0.8 and A passes 15-35% of the time. I put A at about 25%
+and B at about 10%: financing on an index CFD is what sank
+`trend_daily_v1`, and the bond leg is where part of the paper's return is.
+
+**What a pass would and would not mean.** Work, not a trade: the engine cannot
+hold a position whose size changes daily, or exit on a date. The demo would
+come first, and at twelve month-ends a year it would take years to confirm.
+
+### Result (2026-12-25, run once, 21:19 UTC): VOID by its own check - and nowhere near a pass
+
+Output: `docs/backtest-output/2026-12-26-rebalancing_us500.txt`. A first
+attempt at 21:18 stopped while downloading the yields, before anything was
+computed.
+
+| | Days | Mean a day | 95% CI (by month) | A year | Sharpe | Halves |
+|---|---|---|---|---|---|---|
+| replication, 2012-09 to 2023-03, both legs | 2,627 | +1.55bp | [-0.38, +3.80] | +3.9% | **+0.54** | +0.63 / +2.47 |
+| **A: the effect, 2023-03-20 on** | 940 | +0.58bp | [-1.18, +2.30] | +1.5% | +0.27 | +1.21 / -0.05 |
+| **B: tradeable here, net** | 940 | +0.15bp | [-1.65, +1.90] | +0.4% | +0.08 | -0.02 / +0.33 |
+
+- **The replication check required 0.60 and got 0.54, so the out-of-sample
+  figure is void, not a verdict.** That was the rule, and the miss is recorded
+  as a miss. What the check was for looks sound: the signals have the paper's
+  own fingerprint (yearly SD 0.07 and 0.15 against its 0.08 and 0.16; day-to-day
+  correlation of the calendar signal 0.91 against 0.91). The likelier reading
+  is that 2012-2023 was simply a leaner stretch than 1997-2023: the paper says
+  2008-09 and March 2020 carried much of the return, and this data has only
+  the second.
+- **Void or not, nothing here is a candidate.** Had the check passed, A and B
+  would both have failed on every criterion. The effect since the paper's data
+  ended is about a quarter of its published size, and its later half is zero.
+- **What it says about trading any of this here:** this broker charges about
+  10% a year to hold US500 long, and about 1% to hold it short.
+
+Not adjusted, not re-run. The script stays in `scripts/` as a record.
+
+## 2026-12-26 - The opportunity survey: what else was read, and why none of it was built
+
+The owner asked for the best opportunities to be searched for everywhere. What
+the evidence says about the ideas people reach for first - sources read as
+abstracts or summaries unless marked (full text):
+
+| Idea | For | Against | Reachable here? |
+|---|---|---|---|
+| Month-end rebalancing | Harvey, Mazzoleni & Melone 2025 (full text): Sharpe 1.11, 1997-2023 | tested above: Sharpe 0.27 since | no |
+| Technical rules in FX | Hsu, Taylor & Wang, *J. Int. Economics* 2016: predictability in 30 currencies over 45 years, robust to data snooping | Kuang, Schroeder & Wang: "illusory" in emerging markets once snooping is counted; Abbey & Doukas 2012: individual traders who use technical analysis do worse; six mechanisms in this log | tested here: no |
+| Carry, momentum, value in FX | Bartram, Djuranovik, Garratt & Xu, *JFQA* 2025: profitable in real time | the same paper: risk-adjusted profits fall once the research is published; Hsu et al. on carry: in-sample winners are generally not profitable out of sample | no: needs 30-70 currencies held for months, and the broker keeps most of the carry (2026-11-14) |
+| Trend following | SG Trend Index: ~4.9% a year since 2000 at ~13% volatility (Meketa 2025) | worst 12 months in its history to April 2025 (-18.7%); +2.4% in 2025 | not at this size or financing (`trend_daily_v1`, 2026-11-13) |
+| Machine learning on FX prices | preprints report single- to double-digit returns after costs | a 2025 Brunel audit found no FX forecasting paper meeting all seven of its standards; costs erase short-horizon gains (*Forecasting* 2025) | tested on this strategy (2026-12-08): break-even at best |
+| Trading as an individual | Abbey & Doukas 2015: 428 FX accounts beat their benchmark, 2004-2009 | ASIC: 68% of Australian retail CFD clients lost money in the year to June 2024; Chague et al.: of Brazilian futures day traders, 1.1% earned more than the minimum wage | - |
+
+**What this adds.** Nothing read offers an account of this size, at this
+broker, a positive expectation after costs that this log has not already
+measured or that its own authors do not report as fading. That is a statement
+about reach, not about markets: the surviving effects need dozens of
+instruments, futures-grade costs and years of patience. The most valuable
+levers found were not signals. They were the size of the bets and the honesty
+of the measurement, and both are repaired as of today.
+
+## 2026-12-26 - Every backtest so far skipped the hour a trade was entered in
+
+Written before any re-run. A fault in the measurement, like the clock
+(2026-11-03) and the three of 2026-11-13.
+
+**What was wrong.** A signal on bar i is filled at bar i+1's open. The walk
+that decides the trade's fate began at bar i+2 (`future = entry_all[i + 2 :]`).
+So for its whole first hour a trade could not be stopped out, could not reach
+its target, and could not have its stop moved to entry. The 2026-11-13 entry
+recorded this as "a trade's first bar after entry is not walked, so a stop
+touched inside it is seen one bar late". It is not seen late:
+
+- A stop pierced in the first hour and recovered from is never booked. The
+  trade is carried on, sometimes to its target.
+- A target touched in the first hour and lost again is never booked either.
+
+**Which way it leans: optimistic.** The stop is 1R away and the target 1.5R,
+so the first hour reaches the stop more often than the target, and each missed
+stop-out is a full loss turned into something better. Simulated on driftless
+one-minute paths with this geometry (`scripts/sim_entry_bar_bias.py`, 120,000
+trades a case, no market data):
+
+| The entry hour is... | Old walk reads too good by | Repaired walk vs minute-level truth |
+|---|---|---|
+| as volatile as any other | +0.010R a trade | 0.000R |
+| 1.5x as volatile (a session open) | +0.039R | 0.000R |
+| 2x as volatile | +0.068R | -0.002R |
+
+The middle and bottom rows are `london_breakout_v1`: it enters into the first
+London hours on a stop sized from the quiet hours before them. Three
+independent simulations in the 2026-12-24 audit landed in the same range.
+
+**The fix.** `future = entry_all[i + 1 :]`; the one-position-per-symbol
+bookkeeping moved with it; the hold limit is still counted from the bar after
+entry, so `gotobi_usdjpy_v1`'s 01:00 UTC mark-out does not move.
+`scripts/test_backtest_entry_bar.py` (8/8) drives the real
+`run_backtest_for_symbol` on hand-built bars, and five of its checks fail on
+the old walk. No existing test could have noticed: all 179 checks in the
+backtest's other test files pass on both versions, which is how this survived
+three earlier repairs of the same function.
+
+**What it does to this log.**
+- Every R printed by `scripts/backtest.py` before today is too good by an
+  amount in that range, net and gross alike. That includes the live strategy
+  (-0.074R over 3.3 years, -0.039R over 16) and the learned filter, which was
+  fitted and scored on the same walk.
+- No verdict is expected to change: every test here failed, and the error ran
+  in each one's favour.
+- What may change is the sentence this log leans on most: "the mean-reversion
+  signal is real, and smaller than the toll". Its gross is +0.041R on FX and
+  +0.048R on indices - the size of the error. If the repaired gross is about
+  zero, the toll was never what stood in the way, and "a cheaper venue" stops
+  being a question worth asking.
+- The managed-versus-fixed stop comparison (2026-10-12) scored the same trades
+  both ways and should stand.
+- Demo and live results are real fills and are not affected.
+
+**The re-runs: once each, as repaired measurements, criteria unchanged.**
+
+```
+python scripts/backtest.py london_breakout_v1                (3.3 years, as on 2026-11-04)
+python scripts/backtest.py london_breakout_v1 --bars 99999   (16 years, as on 2026-12-08)
+python scripts/backtest.py range_fade_v1
+python scripts/backtest.py range_fade_index_v1
+```
+
+**One change to the cost model, made before any of them ran.** Every earlier
+run charged all its trades the single spread quoted when it started. These are
+made on the Saturday after Christmas, when EURUSD shows 70 points against its
+usual 0 to 2, and that number would have swamped the result and thrown out
+most trades as "stop inside the spread". `typical_spread` now takes the median
+of real ticks over fifteen ordinary weekday hours (08, 10 and 14 UTC), which is
+what a trade pays and does not depend on when the run is made. Gross figures
+do not depend on it. Commission and financing are as before.
+
+**Prediction, before any of them.**
+- `london_breakout_v1`, 16 years: net between -0.11R and -0.06R (recorded
+  -0.039R); gross between -0.04R and +0.01R (recorded +0.028R), its CI no
+  longer clear of zero.
+- `range_fade_v1` on FX: gross between 0.00R and +0.03R (recorded +0.041R);
+  net below the recorded -0.042R.
+- `range_fade_index_v1`: gross between +0.01R and +0.04R (recorded +0.048R).
+- Trade counts within 2% of those recorded: the only change to the trade set
+  is that a trade ending inside its entry bar frees the symbol one bar sooner.
+- No verdict changes.
+
+A fail on any of these is recorded and not adjusted. If the fade's gross
+survives - CI still above zero on both markets - the log's central finding
+stands on a cleaner measurement, as it did after the 2026-11-13 repair.
+
+### Result of the re-runs (2026-12-25/26): nothing here predicts price
+
+Outputs: `docs/backtest-output/2026-12-26-*.txt`. Net and gross R a trade, 95% CI:
+
+| | Recorded | Repaired |
+|---|---|---|
+| `london_breakout_v1`, 3.3 years | 1,302: gross +0.009, net -0.074 | 1,302: gross +0.006 [-0.056, +0.067], **net -0.082 [-0.144, -0.021]** |
+| `london_breakout_v1`, 16 years | 6,413: gross +0.028 [+0.000, +0.057], net -0.039 | 6,467: gross -0.007 [-0.035, +0.020], **net -0.081 [-0.109, -0.054]**, halves -0.065 / -0.098 |
+| `range_fade_v1` | 5,567: **gross +0.041 [+0.011, +0.071]**, net -0.042 | 6,057: **gross -0.005 [-0.032, +0.024]**, net -0.085 [-0.113, -0.057] |
+| `range_fade_index_v1` | 5,655: **gross +0.048 [+0.018, +0.078]**, net -0.025 | 6,197: **gross -0.002 [-0.030, +0.027]**, net -0.077 [-0.105, -0.048] |
+
+- **The error, measured rather than simulated:** the same 6,467 London
+  signals, scored both ways, read +0.038R too good on the old walk (standard
+  error 0.006). On the last 3.3 years alone it is +0.013R (0.012) - too few
+  trades to have shown it.
+- **The log's central finding is withdrawn.** "Mean reversion at H1 predicts
+  price by about 0.04R a trade" held on two asset classes because both were
+  measured with the same broken instrument. A replication on new data checks
+  luck, not the ruler. The 2026-11-13 repair re-measured that edge and
+  confirmed it, with this fault still inside.
+- **So "costs are the whole story" is wrong too**, and with it any case for
+  chasing the same signal on a cheaper venue. There is nothing to carry there.
+- **What survives:** `gotobi_usdjpy_v1` ends by time and reached its stop 7
+  times in 974, so its result barely depends on this: a real effect, gone
+  since 2018. The learned filter (2026-12-08) was trained and scored on the
+  old walk; its break-even is too good by an unknown part of the same error.
+- **Not one clean run each.** The first launch stopped at the clock check: the
+  market was shut, and there was no live tick to confirm the broker's offset.
+  The proof now also works from the bars (`confirm_clock`: 831 of 835 weeks
+  open Monday 00:00 server time, and 56 of the 56 in which US and European
+  clocks disagree). Then an independent review found a leftover check that
+  dropped a signal arriving on the bar right after an entry, so the two fades
+  were run again: on FX, 5,617 trades at gross -0.003 / net -0.084 became the
+  6,057 above. The London runs are not affected.
+
+**The predictions, scored.** Right: `london_breakout_v1` over 16 years, net and
+gross both inside the range; no verdict changes. Wrong: the fades - I expected
+a smaller edge (0.00 to +0.03R on FX, +0.01 to +0.04R on indices), not none;
+and trade counts, 9-10% up on the fades rather than within 2%, because a trade
+that ends inside its first hour frees the symbol sooner than I allowed for.
+
+**Two corrections to this log's own arithmetic, from the same audit.**
+- "3 strategies x 16 symbols = 48 tests ... noise alone is expected to
+  manufacture ~2.4 false positives" counts both tails. An interval entirely
+  ABOVE zero has a 2.5% chance under no edge: 1.2 expected, and one was found.
+  The gold result was still noise - the three checks that killed it stand -
+  but "fewer than chance predicts" was not right.
+- READY is a fixed-sample 95% test applied at every look. Simulated on the
+  demo's own trade shape (bootstrap of its 148 R-multiples, re-centred), a
+  strategy with no edge is called READY at some point in its first 400 trades
+  about 10% of the time, not 2.5%; at a true -0.046R, about 3%. Since today
+  READY also needs a passed backtest screen (`config/screens.yaml`), which
+  closes the practical hole. The sequential rule itself is unchanged.
+
+**What the audit found about the live account** (no strategy, threshold or
+parameter changed):
+
+| `london_breakout_v1` | Trades | Net | 95% CI | Net P&L |
+|---|---|---|---|---|
+| live, all | 74 | -0.095R | [-0.359, +0.181] | -$66.00 |
+| live, to 2026-11-19 (0.75% a trade) | 38 | -0.086R | [-0.446, +0.297] | -$3.46 |
+| live, from 2026-11-19 (per-pair 5-7%) | 36 | -0.104R | [-0.481, +0.286] | -$62.54 |
+| demo | 148 | +0.034R | [-0.164, +0.240] | |
+
+- **The strategy did not change in December; the stake did.** In R the two
+  periods are the same. The same 36 trades at a flat 0.75% lose about $22.
+  The 12 trades on boosted pairs moved 79% of all dollars in the period and
+  made -$51.31.
+- **The seven boosted pairs were chosen on 2-5 trades each.** At -0.046R a
+  trade, about 6.5 of 14 pairs show a positive sum on samples that small by
+  chance; the standard error of a pair's mean on three trades is 0.7R.
+- **Execution is still not the problem.** Entry slippage: median +0.006R. 73
+  of 74 live trades have a demo twin, and live minus demo is +0.011R a trade.
+- One year simulated from the live record (day blocks kept together, pair
+  identity uninformative, true edge -0.046R): at the per-pair sizing the
+  median outcome is -45% with an 85% chance of a 50% drawdown on the way; at a
+  flat 0.75%, -9% and about 0%.
+
+What this does NOT license, by the standing rule: a different set of pairs,
+"the pairs that worked since", or any other selection by result.
 
 ## 2026-12-08 - Pre-registered: a filter that learns from `london_breakout_v1`'s own trades
 
@@ -1322,6 +1630,10 @@ the only kind of variant this log permits (see the standing rule at the bottom).
 ## The two findings that actually matter
 
 ### 1. Costs are the whole story, and they are not fixable
+
+> **Withdrawn 2026-12-26.** The gross edge described here was the backtest
+> skipping each trade's first hour. Repaired: -0.005R. Kept as written, because
+> how it survived two re-measurements is worth remembering.
 
 `range_fade_v1` produced **+263.91R gross** across 6,033 trades. Measured, not
 inferred: **gross expectancy +0.044R/trade, bootstrap 95% CI [+0.013, +0.074] →

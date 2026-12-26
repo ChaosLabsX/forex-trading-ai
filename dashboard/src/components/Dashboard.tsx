@@ -9,6 +9,8 @@ import { PausedBanner } from "./PausedBanner";
 import { DataQuality } from "./DataQuality";
 import { AccountFilter } from "./AccountFilter";
 import { PnlReport } from "./PnlReport";
+import { RiskNow } from "./RiskNow";
+import { Evidence } from "./Evidence";
 import { Engines } from "./Engines";
 import { StrategyLab } from "./StrategyLab";
 import { OpenTrades } from "./OpenTrades";
@@ -20,7 +22,7 @@ const logoUrl = `${import.meta.env.BASE_URL}pwa-192x192.png`;
 
 export function Dashboard({ session }: { session: Session }) {
   const { signOut } = useAuth();
-  const { accounts, health, openTrades, closedTrades, signals, loading } = useDashboardData();
+  const { accounts, health, openTrades, closedTrades, signals, loading, updatedAt, failure } = useDashboardData();
   // Lifted so the tiles and the lab table read ONE fetch and can never disagree
   // about which strategy is leading or why it isn't Ready.
   const lab = useStrategyLab();
@@ -114,10 +116,27 @@ export function Dashboard({ session }: { session: Session }) {
               nothing at all unless an engine really is paused, and when one is,
               this banner carries the only resume button. */}
           <PausedBanner session={session} paused={health.filter((h) => h.paused)} />
+          {failure && (
+            <div className="banner banner-crit" role="alert">
+              <div className="banner-text">
+                <strong>This page is not up to date.</strong>{" "}
+                {updatedAt
+                  ? `The database last answered at ${updatedAt.toLocaleTimeString()}; what you see is from then.`
+                  : "The database has not answered yet, so nothing below can be trusted."}{" "}
+                Check open positions in MT5. ({failure})
+              </div>
+            </div>
+          )}
           {/* Same reasoning: whether the data below is trustworthy isn't a
               per-account question the filter should be able to hide. */}
           {!focused && <DataQuality accounts={lab.accounts} />}
           <AccountFilter accounts={accounts} selected={activeKey} onSelect={setSelected} />
+          {isLive && (
+            <RiskNow open={scoped.open} closed={accountTrades.trades} loading={accountTrades.loading} />
+          )}
+          {isLive && activeKey && (
+            <Evidence links={lab.links} evaluations={lab.evaluations} liveKey={activeKey} labKey={labAccountKey} />
+          )}
           {isLive && activeAccount && (
             <PnlReport
               account={activeAccount}
@@ -133,6 +152,7 @@ export function Dashboard({ session }: { session: Session }) {
             evaluations={lab.evaluations}
             closedTrades={lab.closedTrades}
             labAccountKey={labAccountKey}
+            showLab={!isLive}
           />
           {isLive && (
             <button

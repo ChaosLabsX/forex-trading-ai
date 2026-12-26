@@ -1,0 +1,60 @@
+# The outcome of each strategy's pre-registered backtest screen. Not a secret -
+# safe to commit, and meant to be: this is the research log's verdicts in a
+# form the engine can read.
+#
+# WHY IT EXISTS. READY used to be granted from the demo lab's trades alone. A
+# strategy whose backtest FAILED over thousands of trades could still be
+# promoted by a lucky run of a hundred demo trades, and no line of code stood
+# in the way: london_breakout_v1 was "almost ready" at +0.034R over 148 demo
+# trades while its 16-year backtest loses, CI entirely below zero (-0.081R over
+# 6,467 as measured since 2026-12-26). Pooled by precision the demo carries about 2% of the weight. The
+# standing rule "screen with the backtest before the lab" was a sentence in a
+# document; this file makes it a condition (engine/evaluator.py::apply_screen).
+#
+# THE RULE. READY needs BOTH the demo verdict AND `status: passed` here.
+# Anything else - failed, none, or a strategy not listed - caps the verdict at
+# "almost ready" and says why. This raises the bar; it can never lower it.
+#
+# HOW TO CHANGE IT. Only by a backtest that was pre-registered in
+# docs/research-log.md and then passed its own criteria, run once. Write the
+# log entry first, then set `passed` here with a `ref` to it. Never set
+# `passed` to make something qualify - that is rule 2 in CLAUDE.md.
+#
+# status: passed | failed | none   (none = never screened, or too few trades to judge)
+screens:
+  london_breakout_v1:
+    status: failed
+    ref: "research-log 2026-12-26 (-0.081R over 6,467, 16 years, CI below zero, both halves negative)"
+  ema_trend_v1:
+    status: none
+    ref: "research-log: ~0 over 61 backtest trades - too rare to judge either way"
+  range_fade_v1:
+    status: failed
+    ref: "research-log 2026-12-26 (-0.085R over 6,057, CI below zero; no gross edge)"
+  range_fade_h4_v1:
+    status: failed
+    ref: "research-log, scale test (-0.042R over 5,715, CI below zero)"
+  donchian_breakout_v1:
+    status: failed
+    ref: "research-log (-0.090R over 15,024)"
+  donchian_trending_v1:
+    status: failed
+    ref: "research-log, out-of-sample test (0 of 8 positive)"
+  london_breakout_crosses_v1:
+    status: failed
+    ref: "research-log 2026-09-16 (-0.132R over 1,171, CI below zero)"
+  london_breakout_wide_v1:
+    status: failed
+    ref: "research-log 2026-09-16 (-0.052R over 2,129) and its demo month"
+  trend_daily_v1:
+    status: failed
+    ref: "research-log 2026-11-13 (-0.095R over 1,553, CI below zero)"
+  range_fade_index_v1:
+    status: failed
+    ref: "research-log 2026-12-26 (-0.077R over 6,197, CI below zero; no gross edge)"
+  range_fade_gold_v1:
+    status: failed
+    ref: "research-log 2026-11-19 (-0.022R over 1,184)"
+  gotobi_usdjpy_v1:
+    status: failed
+    ref: "research-log 2026-11-19 (+0.025R over 974 but -0.004R since 2018: fails stability)"

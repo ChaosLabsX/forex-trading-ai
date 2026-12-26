@@ -25,9 +25,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from engine.config import Settings                                                  # noqa: E402
+from engine.core.interfaces.broker import OrderRefused                              # noqa: E402
 from engine.core.interfaces.strategy import StrategyEvaluation                      # noqa: E402
 from engine.core.models import (                                                    # noqa: E402
-    AccountState, Candle, Direction, Position, PositionStatus, Signal, Timeframe,
+    AccountState, Candle, ClosedTradePnl, Direction, Position, PositionStatus, Signal, Timeframe,
 )
 from engine.gating import AccountInfo, Gate                                         # noqa: E402
 from engine.loop import EngineLoop                                                  # noqa: E402
@@ -82,7 +83,7 @@ class FakeBroker:
 
     def place_order(self, symbol, direction, lot_size, stop_loss, take_profit):
         if symbol in self.refuse:
-            raise RuntimeError("order refused: market closed (retcode 10018)")
+            raise OrderRefused("order refused: market closed (retcode 10018)")  # what the MT5 adapter raises for a definite no
         self._ticket += 1
         position = Position(id=str(self._ticket), symbol=symbol, direction=direction, lot_size=lot_size,
                             entry_price=1.1000, stop_loss=stop_loss, take_profit=take_profit,
@@ -91,7 +92,10 @@ class FakeBroker:
         return position
 
     def get_closed_position_breakdown(self, ticket):
-        return None
+        """No closing deal while it is open; a stop-out once it is gone."""
+        if any(p.id == ticket for p in self.positions):
+            return None
+        return ClosedTradePnl(-1.0, -0.07, 0.0, exit_price=1.0990, exit_how="sl", exit_time=datetime.now(UTC))
 
 
 class FakeSupabase:
@@ -135,8 +139,10 @@ def fires_everywhere(name: str, symbols=MORNING):
 
 
 def build(cap: int, strategies, test_mode=False, refuse=None):
+    # max_signal_age_seconds=0: this replays a bar from 2026-11-10 on today's
+    # clock, which the stale-signal guard would (rightly) refuse to trade.
     settings = Settings(_env_file=None, test_mode=test_mode, default_risk_pct=0.75, max_risk_pct=2.0,
-                        max_margin_use_pct=25.0, max_concurrent_trades=cap,
+                        max_margin_use_pct=25.0, max_concurrent_trades=cap, max_signal_age_seconds=0,
                         live_trading_enabled=not test_mode, account_key="icmarkets-live")
     broker, supabase = FakeBroker(refuse), FakeSupabase()
     clock = [BAR]

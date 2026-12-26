@@ -114,6 +114,31 @@ Two things stay visible in the collapsed view on purpose:
 - **`AccountFilter`** - it is the way back to the demo lab, so it can never be
   one of the things the live view hides.
 
+### Risk now, and "Does it work?" (since 2026-12-26)
+
+The live view opens with two panels, above the money (`RiskNow.tsx`,
+`Evidence.tsx`; the arithmetic is in `lib/risk.ts`, tested by `npm test`):
+
+- **Risk now** - what every open trade can still lose at its current stop, the
+  biggest bet on one currency (USDCHF long and CHFJPY short are one bet on the
+  franc), today's result on the engine's own day, the smallest, typical and
+  largest stake of the last 30 days, and the total since go-live.
+- **Does it work?** - live, demo and backtest for each strategy trading real
+  money, on one scale, with one sentence that reads them together. The backtest
+  figures are in `lib/backtests.ts`, copied from the research log by hand;
+  `scripts/test_engine_rails.py` fails if it disagrees with
+  `config/screens.yaml`, which is what the engine reads.
+
+They exist because of one decision. On 2026-11-19 live risk was raised 7-9x on
+seven pairs. This page then showed a table ranking pairs by dollars, best
+first, with a bare trade count, and a demo expectancy with no label. It showed
+no stake sizes, no open risk, and not that the backtest loses. The per-symbol
+table is now in name order, gives the average in R, and says "too few to tell"
+below 30 trades.
+
+A failed database read keeps the last good data and says how old it is. It used
+to render as an account with nothing open and nothing armed.
+
 ## How the P&L panel reports money
 
 `PnlReport.tsx` follows the **same convention as every Telegram trade alert**

@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import json
 import logging
 import random
+import threading
 import time
-from datetime import datetime, timezone
+from dataclasses import dataclass, is_dataclass, replace
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from engine import market_hours, review_scoring, trade_autopsy
 from engine.config import Settings
+from engine.core.interfaces.broker import OrderRefused
 from engine.core.interfaces.market_data import MarketDataUnavailable, SymbolUnavailableError
 from engine.core.interfaces.strategy import StrategyContext
 from engine.core.models import (
@@ -15,22 +20,29 @@ from engine.core.models import (
     Direction,
     NotificationEvent,
     Position,
+    TIMEFRAME_SECONDS,
     Timeframe,
 )
 from engine.evaluator import ReadinessEvaluator
 from engine.gating import StrategyGate
 from engine.registry import EngineComposition
 from engine.reporting import (
+    account_unreadable,
     broker_back,
     broker_down,
+    emergency_closed,
     engine_event,
     execution_failed,
     format_readiness_change,
+    gate_changed,
     market_closed,
     market_opened,
+    position_unowned,
     stop_protected,
     trade_closed,
     trade_opened,
+    trade_recorded,
+    trade_unresolved,
     trade_untracked,
 )
 from engine.supabase_client import SupabaseClient
@@ -77,6 +89,44 @@ RECONNECT_BACKOFF_SECONDS = (5, 10, 30, 60)
 # waits. Long enough to outlast those blips, short enough that a real weekday
 # outage is heard about in minutes.
 BROKER_DOWN_ALERT_SECONDS = 180
+# Consecutive candle passes (one a minute) whose account/position read failed
+# before Telegram is told. A single stalled MT5 call is routine and the next
+# pass repairs it; five in a row means the engine has stopped trading and
+# nobody would otherwise know.
+SNAPSHOT_FAILURE_ALERT_PASSES = 5
+# A trade row whose position has left the broker but has no closing deal yet is
+# left OPEN and re-checked each pass. Normally the deal is there a pass later;
+# after this long Telegram is told once, because someone has to look.
+UNRESOLVED_CLOSE_ALERT_SECONDS = 600
+PAGE_ROWS = 1000  # PostgREST's default cap on one select
+# How long the loop will wait for one shadow AI review. A review normally takes
+# ~12s; the SDK's own limit is 10 minutes a try, three tries - and the review
+# runs on the one thread that also moves stops and listens for close-all, so a
+# stalled API call could hold both for half an hour. The verdict gates nothing,
+# so past this the loop simply stops waiting for it.
+AI_REVIEW_TIMEOUT_SECONDS = 45
+# A failed order is looked for in this many later passes (one a minute): the
+# broker can fill what the client was told had failed.
+UNCONFIRMED_ORDER_PASSES = 3
+# Emergency close-all: tries per press, and the pause between them. A requote or
+# a moved price is the usual refusal in exactly the market the button is for.
+CLOSE_ALL_ATTEMPTS = 3
+CLOSE_ALL_RETRY_SECONDS = 1.0
+# A bar cannot close in the future. One that says it does was stamped with a
+# wrong broker-clock offset, which means every session window is wrong too.
+CLOCK_AHEAD_TOLERANCE_SECONDS = 120
+
+
+def pause_state_path(account_key: str) -> Path:
+    """Where this account's pause is remembered between restarts.
+
+    Pause was a flag in memory, so the usual sequence - pause, pull, restart -
+    dropped it at the restart, as did a crash or a Windows reboot: the engine
+    came back trading with nothing said. A local file rather than the commands
+    table so that the state is there even when Supabase is not, beside the
+    logs, which is already where per-account engine state lives
+    (logs/clock-<account>.json)."""
+    return Path(__file__).resolve().parent.parent / "logs" / f"pause-{account_key}.json"
 
 
 def command_poll_interval(is_lab: bool, flat: bool) -> int:
@@ -138,9 +188,54 @@ def _candle_row(candle) -> dict:
     }
 
 
+class CommandUnfinished(Exception):
+    """A dashboard command that could not be completed yet: it stays pending
+    and is tried again on the next poll."""
+
+
+@dataclass
+class UnconfirmedOrder:
+    """An order whose outcome is unknown and whose position has not been seen - yet."""
+
+    strategy_name: str
+    order: object  # ApprovedOrder
+    positions_before: set
+    signal_id: int | None
+    passes_left: int = UNCONFIRMED_ORDER_PASSES
+
+
 class EngineLoop:
     """Connection management, data persistence, strategy evaluation, and (as of
     Phase 3) risk-checked order execution with trade lifecycle tracking."""
+
+    # Class-level defaults for state added after the tests began building bare
+    # loops with EngineLoop.__new__ (scripts/test_*.py): a loop built that way
+    # still has every attribute, and - _pause_file being None - never writes a
+    # pause file that a real engine on the same machine would then obey.
+    _pause_file: Path | None = None
+    _paused = False
+    # Every position on the account as of this pass's snapshot (all strategies,
+    # and any the engine does not own) - the risk budget counts all of them.
+    _pass_positions: tuple = ()
+    # ticket -> monotonic time first seen gone-from-the-broker with no closing
+    # deal; None until the first such ticket. See _reconcile_closed_trades.
+    _unresolved_closes: dict | None = None
+    _unresolved_alerted: set | None = None
+    _snapshot_failures = 0
+    _snapshot_alerted = False
+    # Orders that raised and may have filled all the same - _adopt_unconfirmed.
+    _unconfirmed_orders: tuple = ()
+    # Tickets already reported as not the engine's own - _report_unowned.
+    _unowned_alerted: frozenset = frozenset()
+    # True for the rest of a pass once a position may exist that its snapshot
+    # does not hold. Nothing more is evaluated then: every limit counts
+    # positions, and the next pass, a minute away, reads the book again.
+    _book_unsure = False
+    _owners_loaded = False  # the trades table has been read at least once by this process
+    # ticket -> trades row that could not be written; retried every pass.
+    _unsaved_trades: dict | None = None
+    # A close-all in progress - see _emergency_close_all.
+    _close_all: dict | None = None
 
     def __init__(
         self, engine: EngineComposition, supabase: SupabaseClient, settings: Settings | None = None
@@ -202,6 +297,7 @@ class EngineLoop:
         # every symbol of every cycle.
         self._market_data_block: str | None = None
         self._paused = False
+        self._pause_file = pause_state_path(self._account_key)
         # Instruments are whatever the configured strategies actually ask for -
         # never a second hardcoded list to fall out of sync with them. Widening a
         # strategy's coverage is then a plugin change, nothing else.
@@ -252,6 +348,20 @@ class EngineLoop:
         if gate.account_block:
             logger.warning("ACCOUNT BLOCKED: %s", gate.account_block)
 
+        # A pause outlives the process that received it (pause_state_path).
+        self._paused, paused_since = self._load_pause()
+        if self._paused:
+            logger.warning("starting PAUSED - the pause from %s is still in force", paused_since or "before")
+
+        detail = [gate.account_block] if gate.account_block else []
+        if self._paused:
+            detail.append(
+                f"PAUSED - kept from before the restart ({paused_since or 'time unknown'}). "
+                "No new trades until you press Resume."
+            )
+        limits = self._limits_line(gate)
+        if limits:
+            detail.append(limits)
         _notify_all(
             self._engine,
             "startup",
@@ -259,7 +369,7 @@ class EngineLoop:
                 "🚀",
                 "ENGINE STARTED",
                 f"{self._account_label()}  ·  {len(known)} strategies  ·  {len(self._instruments)} symbols",
-                gate.account_block or "",
+                "\n".join(detail),
             ),
         )
         try:
@@ -500,12 +610,17 @@ class EngineLoop:
         account_state = None
         open_positions: list = []
         self._opened_this_pass = []  # the snapshot below already holds every earlier one
+        self._book_unsure = False
         if broker is not None:
             try:
                 account_state = broker.get_account_state()
                 open_positions = broker.get_open_positions()
+                self._retry_unsaved()
                 self._reconcile_closed_trades(open_positions)
-                self._refresh_ownership()
+                owners_known = self._refresh_ownership()
+                self._adopt_unconfirmed(open_positions)
+                if owners_known:
+                    self._report_unowned(open_positions)
             except MarketDataUnavailable as exc:
                 # Over a closed weekend this is ServerTimeUnavailable, and it is
                 # the clock guard doing its job: _daily_stats() stamps deals with
@@ -521,7 +636,28 @@ class EngineLoop:
                 self._note_block("account state", exc)
                 return
             except Exception:
-                logger.exception("failed to fetch account state/open positions")
+                # END THE PASS. Carrying on evaluated every symbol against
+                # whatever had been read before the failure - account state but
+                # an EMPTY position list, if the second read was the one that
+                # failed - so the position cap saw "0 open" and each strategy
+                # saw no position of its own. A pass that cannot see the book
+                # must not trade on it; the next one is a minute away, and the
+                # bar it skipped is still the latest closed bar then.
+                logger.exception("failed to fetch account state/open positions - skipping this pass")
+                self._snapshot_failed()
+                return
+            self._snapshot_ok()
+            self._pass_positions = tuple(open_positions)
+            if not owners_known and not self._owners_loaded:
+                logger.warning("no strategy evaluated this pass: which positions are ours has not been read yet")
+                self._book_unsure = True
+            elif self._closes_pending():
+                # On record as open, not listed by MT5, and no closing deal: a
+                # deal a moment late, or a terminal that has not finished
+                # syncing and is listing nothing. Trading now would be trading
+                # on an account that only looks flat.
+                logger.warning("no strategy evaluated this pass: MT5 does not list a position the record says is open")
+                self._book_unsure = True
 
         upcoming_news: tuple = ()
         if self._engine.news_provider is not None:
@@ -577,7 +713,7 @@ class EngineLoop:
             if symbol in self._unavailable_instruments:
                 continue
 
-            if account_state is not None:
+            if account_state is not None and not self._book_unsure:
                 self._evaluate_strategies(
                     symbol, candles_by_timeframe, account_state, open_positions, upcoming_news
                 )
@@ -613,7 +749,7 @@ class EngineLoop:
         The three that run on a timer are the account/candle refresh, stop
         management (every 5s), and emergency close-all. Fixing only the first
         left the second flooding the demo lab at 720 tracebacks an hour. The
-        rest (_open_trade, _find_orphaned_position) are reachable only while a
+        rest (_open_trade and what it calls) are reachable only while a
         trade is being placed, which this state already prevents.
         """
         if self._market_data_block != str(exc):
@@ -641,8 +777,9 @@ class EngineLoop:
             engine_event("🚫", "SYMBOL UNAVAILABLE", self._account_label(), f"{symbol} - skipped"),
         )
 
-    def _refresh_ownership(self) -> None:
+    def _refresh_ownership(self) -> bool:
         """Map broker ticket -> owning strategy, from our own trades table.
+        False if the table could not be read (the previous map is kept).
 
         MT5 has no idea which strategy opened a position, so without this every
         strategy sees every other strategy's trades. Two things went wrong as a
@@ -663,9 +800,37 @@ class EngineLoop:
                 "trades", {"status": "eq.OPEN", "account_key": f"eq.{self._account_key}"}
             )
         except Exception:
-            logger.exception("failed to map positions to strategies - skipping this cycle")
-            return
+            logger.exception("failed to map positions to strategies - keeping the previous map")
+            return False
         self._ticket_owner = {r["mt5_ticket"]: r["strategy_name"] for r in rows}
+        # A trade whose row could not be written is still ours: without this it
+        # left the cap one pass after it opened, and was reported as a stranger's.
+        self._ticket_owner.update({t: row["strategy_name"] for t, row in (self._unsaved_trades or {}).items()})
+        self._owners_loaded = True
+        return True
+
+    def _retry_unsaved(self) -> None:
+        """Write the trades rows that could not be written when they opened.
+        Checked for first: a write whose answer was lost did land."""
+        for ticket, row in list((self._unsaved_trades or {}).items()):
+            try:
+                found = self._supabase.select(
+                    "trades", {"mt5_ticket": f"eq.{ticket}", "select": "mt5_ticket", "limit": "1"})
+                if not found:
+                    self._supabase.insert("trades", [row])
+            except Exception:
+                logger.exception("trade %s still not recorded - will retry next pass", ticket)
+                continue
+            del self._unsaved_trades[ticket]
+            logger.info("trade %s recorded on a later try", ticket)
+            _notify_all(self._engine, "trade_recorded", trade_recorded(row["symbol"], ticket, self._account_label()))
+
+    def _closes_pending(self) -> bool:
+        """Whether a close is unresolved and recent. After
+        UNRESOLVED_CLOSE_ALERT_SECONDS someone has been told, and one lost row
+        does not stop the account for good."""
+        now = time.monotonic()
+        return any(now - first < UNRESOLVED_CLOSE_ALERT_SECONDS for first in (self._unresolved_closes or {}).values())
 
     def _positions_of(self, strategy_name: str, open_positions: list) -> list:
         """This strategy's open positions: the pass's snapshot PLUS whatever
@@ -705,11 +870,13 @@ class EngineLoop:
             try:
                 if command_type == "pause":
                     self._paused = True
+                    self._save_pause(True, "dashboard pause")
                     logger.info("PAUSED via dashboard command")
                     _notify_all(self._engine, "paused", engine_event("⏸", "PAUSED", self._account_label(), "no new trades"))
                     self._immediate_heartbeat()
                 elif command_type == "resume":
                     self._paused = False
+                    self._save_pause(False, "dashboard resume")
                     logger.info("RESUMED via dashboard command")
                     _notify_all(self._engine, "resumed", engine_event("▶️", "RESUMED", self._account_label()))
                     self._immediate_heartbeat()
@@ -717,6 +884,9 @@ class EngineLoop:
                     self._emergency_close_all()
                 else:
                     logger.warning("unknown command type: %s", command_type)
+            except CommandUnfinished as exc:
+                logger.warning("command %s (%s) not finished, trying again: %s", command_id, command_type, exc)
+                continue
             except Exception:
                 logger.exception("failed to process command %s (%s)", command_id, command_type)
                 continue
@@ -734,6 +904,24 @@ class EngineLoop:
         broker = self._engine.broker
         if broker is None:
             return
+        # Whoever presses this wants OUT - not out, and back in on the next bar.
+        # Close-all used to flatten the account and leave the engine armed, so
+        # the next signal reopened what had just been closed. Paused FIRST,
+        # before anything that can fail, and it stays paused (across restarts
+        # too) until Resume is pressed.
+        if not self._paused:
+            self._paused = True
+            self._save_pause(True, "emergency close-all")
+            logger.warning("PAUSED by emergency close-all - no new trades until Resume")
+        # MT5 can fail to list positions, or list none while it is still syncing.
+        # Whatever it does list is closed at once; until the list accounts for
+        # every position on record the command stays pending and is tried again
+        # on each poll - for UNRESOLVED_CLOSE_ALERT_SECONDS, and then it says
+        # what it could not confirm rather than trying for ever.
+        now = time.monotonic()
+        progress = self._close_all = self._close_all or {
+            "since": now, "closed": 0, "announced": False, "told": False}
+        out_of_time = now - progress["since"] >= UNRESOLVED_CLOSE_ALERT_SECONDS
         try:
             positions = broker.get_open_positions()
         except MarketDataUnavailable as exc:
@@ -743,22 +931,112 @@ class EngineLoop:
             # once since startup - when no position could be closed anyway -
             # but "nothing happened" must never be something they have to infer.
             logger.error("EMERGENCY CLOSE ALL could not read positions: %s", exc)
+            self._close_all = None
             _notify_all(
                 self._engine,
                 "emergency_close",
                 f"Emergency close-all did NOT run - {exc} Nothing was closed. "
-                "The market is not trading, so no position can be closed until it reopens.",
+                "The market is not trading, so no position can be closed until it reopens. "
+                "The engine is PAUSED: it opens nothing until you press Resume. "
+                "Press close-all again once the market is open.",
             )
+            self._immediate_heartbeat()
             return
+        except Exception as exc:
+            self._close_all_retry(f"MT5 is not returning the open positions ({exc})", out_of_time)
+            return
+
         logger.warning("EMERGENCY CLOSE ALL: closing %d open position(s)", len(positions))
+        if positions and not progress["announced"]:
+            progress["announced"] = True
+            _notify_all(
+                self._engine, "emergency_close",
+                f"Emergency close-all triggered: closing {len(positions)} position(s).",
+            )
+        remaining = list(positions)
+        for attempt in range(CLOSE_ALL_ATTEMPTS):
+            if attempt:
+                time.sleep(CLOSE_ALL_RETRY_SECONDS)
+            refused: list = []
+            for position in remaining:
+                try:
+                    broker.close_position(position.id)
+                except Exception:
+                    logger.exception("failed to close position %s during emergency close-all", position.id)
+                    refused.append(position)
+            if refused:
+                # A timeout can mean "closed, and nobody said so" - so ask what
+                # is really still open rather than trust the error.
+                try:
+                    open_ids = {p.id for p in broker.get_open_positions()}
+                    refused = [p for p in refused if p.id in open_ids]
+                except Exception:
+                    logger.exception("could not re-read positions during emergency close-all")
+            remaining = refused
+            if not remaining:
+                break
+        progress["closed"] += len(positions) - len(remaining)
+
+        unlisted = self._open_on_record_only(positions)
+        if unlisted and not out_of_time:
+            self._close_all_retry(
+                f"MT5 does not list {', '.join(unlisted)}, open according to the record", out_of_time)
+        self._close_all = None
+        # The result, not just the intention: a close that failed used to leave
+        # "closing N position(s)" as the last word on the subject.
         _notify_all(
-            self._engine, "emergency_close", f"Emergency close-all triggered: closing {len(positions)} position(s)."
+            self._engine,
+            "emergency_close",
+            emergency_closed(self._account_label(), progress["closed"], remaining, unlisted),
         )
-        for position in positions:
+        self._immediate_heartbeat()
+
+    def _close_all_retry(self, why: str, out_of_time: bool) -> None:
+        """Leave the close-all pending, having said so once - or, out of time,
+        say plainly that it was not done and stop."""
+        if not out_of_time:
+            if not self._close_all["told"]:
+                self._close_all["told"] = True
+                _notify_all(
+                    self._engine,
+                    "emergency_close",
+                    f"Emergency close-all is NOT finished: {why}. Trying again every few seconds. The engine is "
+                    "PAUSED. If you cannot wait, close them in MT5.",
+                )
+            raise CommandUnfinished(why)
+        self._close_all = None
+        logger.error("EMERGENCY CLOSE ALL gave up: %s", why)
+        _notify_all(
+            self._engine,
+            "emergency_close",
+            f"Emergency close-all was NOT done: {why}, for 10 minutes. Close your positions in MT5 now. The engine "
+            "is PAUSED; press close-all again to have it retry.",
+        )
+        self._immediate_heartbeat()
+
+    def _open_on_record_only(self, positions: list) -> list[str]:
+        """"SYMBOL #ticket" of every trade our record has open that MT5 neither
+        lists nor has a closing deal for."""
+        try:
+            rows = self._supabase.select(
+                "trades", {"status": "eq.OPEN", "account_key": f"eq.{self._account_key}"})
+            symbols = {r["mt5_ticket"]: r["symbol"] for r in rows}
+        except Exception:
+            logger.exception("could not read the open trades on record - using the last known")
+            symbols = {ticket: "position" for ticket in self._ticket_owner}
+        symbols.update({ticket: row["symbol"] for ticket, row in (self._unsaved_trades or {}).items()})
+        listed = {p.id for p in positions}
+        missing = []
+        for ticket, symbol in symbols.items():
+            if ticket in listed:
+                continue
             try:
-                broker.close_position(position.id)
+                closed = self._engine.broker.get_closed_position_breakdown(ticket) is not None
             except Exception:
-                logger.exception("failed to close position %s during emergency close-all", position.id)
+                closed = False
+            if not closed:
+                missing.append(f"{symbol} #{ticket}")
+        return missing
 
     def _manage_open_positions(self) -> None:
         """Per-cycle breakeven/trailing-stop management. Purely protective (it
@@ -789,9 +1067,14 @@ class EngineLoop:
             # managing when prices move, and prices are not moving.
             self._note_block("stop management", exc)
             return
-        except Exception:
+        except Exception as exc:
             self._flat = False  # unknown counts as holding: keep close-all fast
-            logger.exception("failed to fetch open positions for stop management")
+            # Once per distinct failure, not every 5 seconds: a failed read
+            # raises now, and an outage would otherwise write a traceback 720
+            # times an hour. The candle pass alerts if it goes on.
+            if self._market_data_block != str(exc):
+                self._market_data_block = str(exc)
+                logger.exception("failed to fetch open positions for stop management")
             return
 
         for position in positions:
@@ -853,8 +1136,9 @@ class EngineLoop:
         if self._paused:
             return
         gate = self._gate.gate([s.name for s in self._engine.strategies])
+        self._announce_gate_changes()
         for strategy in self._engine.strategies:
-            if symbol not in strategy.instruments:
+            if symbol not in strategy.instruments or self._book_unsure:
                 continue
             if strategy.name not in gate.eligible:
                 # No fallback: if the registry doesn't clear it, it doesn't trade.
@@ -867,6 +1151,7 @@ class EngineLoop:
             entry_timeframe = strategy.required_timeframes[0]
             latest_closed_bar_time = candles_by_timeframe[entry_timeframe][-1].time
             dedupe_key = (strategy.name, symbol)
+            first_look = dedupe_key not in self._last_evaluated_bar  # since this process started
             if self._last_evaluated_bar.get(dedupe_key) == latest_closed_bar_time:
                 continue  # already evaluated this closed bar - avoid duplicate log rows
 
@@ -897,7 +1182,18 @@ class EngineLoop:
             # onto the signal row by _update_signal_risk once routing returns.
             signal_id = self._log_signal(strategy.name, symbol, evaluation)
 
+            refusal = None
             if evaluation.signal is not None:
+                refusal = self._timing_refusal(entry_timeframe, latest_closed_bar_time)
+                if refusal is None and first_look:
+                    refusal = self._already_traded(strategy.name, symbol, entry_timeframe, latest_closed_bar_time)
+            if refusal is not None:
+                # Recorded as fired-and-refused, like any other risk refusal, so
+                # check_engine_health.py can say why nothing was traded.
+                logger.info("signal refused: %s %s - %s", strategy.name, symbol, refusal)
+                _notify_all(self._engine, "signal_rejected", f"{strategy.name} {symbol}: {refusal}")
+                self._update_signal_risk(signal_id, False, refusal)
+            elif evaluation.signal is not None:
                 logger.info("SIGNAL fired: %s %s %s", strategy.name, symbol, evaluation.signal.direction.value)
                 # No Telegram for a fired signal: it is immediately followed by
                 # either an OPEN alert or a rejection, so announcing it as well
@@ -922,12 +1218,11 @@ class EngineLoop:
         The review is shadow-only - it never changes a trade - so nothing is lost
         by doing it seconds later, once every order of the pass has gone in and
         the new positions have had a first stop check. Each review still blocks
-        the loop while it runs (~12s at effort "high")."""
-        if not self._pending_reviews:
-            return
-        pending, self._pending_reviews = self._pending_reviews, []
-        for signal_id, signal, context in pending:
-            self._review_with_ai(signal_id, signal, context)
+        the loop while it runs (~12s at effort "high", 45s at most), so ONE is
+        run per tick: a bar with four signals used to hold up stop management
+        and the close-all button for all four in a row."""
+        if self._pending_reviews:
+            self._review_with_ai(*self._pending_reviews.pop(0))
 
     def _should_review(self) -> bool:
         """Whether to spend an Opus call reviewing this signal.
@@ -961,13 +1256,32 @@ class EngineLoop:
         if ai_provider is None or not self._should_review():
             return
 
-        try:
-            verdict = ai_provider.review_signal(
-                signal, context, track_record=self._review_record.summary_for_prompt()
+        # On a worker thread only so that the wait can be bounded - see
+        # AI_REVIEW_TIMEOUT_SECONDS. The loop still waits for the answer in the
+        # ordinary case, exactly as before; an abandoned call is left to time
+        # out by itself (daemon thread) and its verdict is discarded.
+        outcome: dict = {}
+        track_record = self._review_record.summary_for_prompt()
+
+        def ask() -> None:
+            try:
+                outcome["verdict"] = ai_provider.review_signal(signal, context, track_record=track_record)
+            except Exception as exc:  # reported below, on the loop's thread
+                outcome["error"] = exc
+
+        worker = threading.Thread(target=ask, name="ai-review", daemon=True)
+        worker.start()
+        worker.join(AI_REVIEW_TIMEOUT_SECONDS)
+        if worker.is_alive():
+            logger.warning(
+                "AI review of signal %s still running after %ss - not waiting (shadow only, nothing depends on it)",
+                signal_id, AI_REVIEW_TIMEOUT_SECONDS,
             )
-        except Exception:
-            logger.exception("AI review failed for signal %s", signal_id)
             return
+        if "error" in outcome:
+            logger.error("AI review failed for signal %s", signal_id, exc_info=outcome["error"])
+            return
+        verdict = outcome["verdict"]
 
         logger.info(
             "AI review: signal=%s approved=%s confidence=%.2f", signal_id, verdict.approved, verdict.confidence
@@ -1003,7 +1317,7 @@ class EngineLoop:
         try:
             decision = risk_engine.validate_signal(
                 signal,
-                account_state,
+                self._with_risk_inputs(account_state),
                 open_positions,
                 broker,
                 risk_pct=self._gate.risk_pct_for(strategy_name, signal.symbol),
@@ -1016,7 +1330,11 @@ class EngineLoop:
             logger.info("signal rejected by risk engine: %s %s - %s", strategy_name, signal.symbol, decision.reason)
             _notify_all(self._engine, "signal_rejected", f"{strategy_name} {signal.symbol}: {decision.reason}")
         elif decision.order is not None:
-            self._open_trade(strategy_name, decision.order, signal_id)
+            failure = self._open_trade(strategy_name, decision.order, signal_id)
+            if failure:
+                # The risk decision stands, and the row now also says the trade
+                # does not exist - it used to read "approved" and nothing more.
+                return decision.approved, f"{decision.reason} - {failure}"
 
         return decision.approved, decision.reason
 
@@ -1035,36 +1353,78 @@ class EngineLoop:
         except Exception:
             logger.exception("failed to record risk decision on signal %s", signal_id)
 
-    def _open_trade(self, strategy_name: str, approved_order, signal_id=None) -> None:
+    def _open_trade(self, strategy_name: str, approved_order, signal_id=None) -> str | None:
+        """Place the order and record the trade. Returns None when a position
+        now exists; otherwise what happened, for the signal's own row."""
         broker = self._engine.broker
         execution_engine = self._engine.execution_engine
         if broker is None or execution_engine is None:
             logger.warning("cannot execute %s: broker or execution_engine not configured", strategy_name)
-            return
+            return "ORDER NOT PLACED: broker or execution engine not configured"
 
         # Snapshot before executing - a client-side error (e.g. a timeout)
         # doesn't guarantee the broker didn't actually fill the order. Found
         # live: an order that raised MT5ConnectionError(timeout) had in fact
         # filled - without this check it becomes a real position with no
         # trades row, invisible to reconciliation forever.
-        positions_before = {p.id for p in broker.get_open_positions()}
+        try:
+            positions_before = {p.id for p in broker.get_open_positions()}
+        except Exception as exc:
+            # The book cannot be read, so an order sent now could not be told
+            # apart from one that failed - the recovery below compares against
+            # this snapshot. Not sending it is the only safe answer. And it
+            # must be caught HERE: a failed read raises since 2026-12-26
+            # (mt5_broker._fail_unless_empty), and nothing above this catches
+            # it, so it would end the process in the middle of a pass.
+            logger.exception("positions unreadable before the order for %s %s - not sending it",
+                             strategy_name, approved_order.signal.symbol)
+            why = f"positions could not be read just before the order ({exc})"
+            # Nothing was sent, so the bar may be looked at again on the next
+            # pass, when the book can be read - as may the symbols after it.
+            self._book_unsure = True
+            self._last_evaluated_bar.pop((strategy_name, approved_order.signal.symbol), None)
+            _notify_all(
+                self._engine,
+                "execution_failed",
+                execution_failed(approved_order.signal, strategy_name, self._account_label(), why),
+            )
+            return f"ORDER NOT PLACED: {why}"
 
         try:
             position = execution_engine.execute(approved_order, broker)
+        except OrderRefused as exc:
+            # A definite no, so there is nothing to look for. The broker's own
+            # words, not "see logs" - the alert has to be judgeable on sight
+            # (engine/reporting.py::execution_failed).
+            logger.warning("order refused for %s %s: %s", strategy_name, approved_order.signal.symbol, exc)
+            _notify_all(
+                self._engine,
+                "execution_failed",
+                execution_failed(approved_order.signal, strategy_name, self._account_label(), str(exc)),
+            )
+            return f"ORDER NOT PLACED: {exc}"
         except Exception as exc:
-            logger.exception("order execution failed for %s %s", strategy_name, approved_order.signal.symbol)
-            position = self._find_orphaned_position(broker, approved_order, positions_before)
+            logger.exception("order outcome unknown for %s %s", strategy_name, approved_order.signal.symbol)
+            try:
+                position = self._match_order(broker.get_open_positions(), approved_order, positions_before)
+            except Exception:
+                logger.exception("could not check whether the order filled anyway")
+                position = None
             if position is None:
-                # The broker's own words, not "see logs" - the alert has to be
-                # judgeable on sight (engine/reporting.py::execution_failed).
+                # Not visible now is not proof it never filled. The next passes
+                # look for it (_adopt_unconfirmed), and until the first of them
+                # nothing else opens: the cap and the budget count positions,
+                # and there may be one they cannot see.
+                why = f"{exc} - it MAY have filled. Checking for the next few minutes"
+                self._book_unsure = True
+                self._unconfirmed_orders = (*self._unconfirmed_orders, UnconfirmedOrder(
+                    strategy_name, approved_order, positions_before, signal_id))
                 _notify_all(
                     self._engine,
                     "execution_failed",
-                    execution_failed(
-                        approved_order.signal, strategy_name, self._account_label(), str(exc)
-                    ),
+                    execution_failed(approved_order.signal, strategy_name, self._account_label(), why, certain=False),
                 )
-                return
+                return f"ORDER UNCERTAIN: {why}"
             logger.warning(
                 "order for %s %s actually filled despite a client-side error - recovered as ticket %s",
                 strategy_name, approved_order.signal.symbol, position.id,
@@ -1081,20 +1441,66 @@ class EngineLoop:
         self._ticket_owner[position.id] = strategy_name
         self._opened_this_pass.append(position)
         self._persist_opened_trade(strategy_name, position, signal_id)
+        return None
 
     @staticmethod
-    def _find_orphaned_position(broker, approved_order, positions_before: set) -> Position | None:
+    def _match_order(positions, approved_order, positions_before: set) -> Position | None:
+        """The position this order became, among those that were not there
+        before it - or None. Up to the size ordered, not exactly it: an IOC
+        order can fill in part, which MT5 reports as an error."""
         signal = approved_order.signal
-        for position in broker.get_open_positions():
+        for position in positions:
             if position.id in positions_before:
                 continue
             if (
                 position.symbol == signal.symbol
                 and position.direction == signal.direction
-                and abs(position.lot_size - approved_order.lot_size) < 1e-9
+                and position.lot_size <= approved_order.lot_size + 1e-9
             ):
                 return position
         return None
+
+    def _adopt_unconfirmed(self, open_positions: list) -> None:
+        """Take ownership of an order that raised and filled all the same.
+
+        Without a trades row such a position is invisible: not counted by the
+        cap, not recorded when it closes, absent from the dashboard. Records
+        only - it sends no order."""
+        if not self._unconfirmed_orders:
+            return
+        waiting = []
+        for item in self._unconfirmed_orders:
+            unowned = [p for p in open_positions if p.id not in self._ticket_owner]
+            position = self._match_order(unowned, item.order, item.positions_before)
+            if position is not None:
+                logger.warning("order for %s %s had filled after all - recovered as ticket %s",
+                               item.strategy_name, position.symbol, position.id)
+                _notify_all(
+                    self._engine,
+                    "trade_recovered",
+                    f"{item.strategy_name} {position.symbol}: the order reported as failed had filled - "
+                    f"recovered as ticket {position.id}.",
+                )
+                self._ticket_owner[position.id] = item.strategy_name
+                self._persist_opened_trade(item.strategy_name, position, item.signal_id)
+            elif item.passes_left > 1:
+                item.passes_left -= 1
+                waiting.append(item)
+        self._unconfirmed_orders = tuple(waiting)
+
+    def _report_unowned(self, open_positions: list) -> None:
+        """Say once, on a live account, that a position is open which no trades
+        row accounts for: opened by hand, or a fill the engine never heard of.
+        It used to be hidden from everything. Live only - the lab has no money
+        at stake and old positions of its own."""
+        if not self._is_live_engine():
+            return
+        for position in open_positions:
+            if position.id in self._ticket_owner or position.id in self._unowned_alerted:
+                continue
+            self._unowned_alerted = self._unowned_alerted | {position.id}
+            logger.warning("position %s (%s) is open with no trades row", position.id, position.symbol)
+            _notify_all(self._engine, "position_unowned", position_unowned(position, self._account_label()))
 
     def _risk_amount(self, position) -> float | None:
         """Account-currency amount this trade puts at risk if its initial stop
@@ -1129,36 +1535,36 @@ class EngineLoop:
                 "no risk_amount for trade %s - it will be excluded from R-based evaluation",
                 position.id,
             )
+        row = {
+            "mt5_ticket": position.id,
+            "strategy_name": strategy_name,
+            # The signal this trade was opened from - the key that joins
+            # its realized outcome to Claude's shadow review. NULL for
+            # orphan-recovered trades (no signal row to point at).
+            "signal_id": signal_id,
+            "symbol": position.symbol,
+            "direction": position.direction.value,
+            "lot_size": position.lot_size,
+            "entry_price": position.entry_price,
+            "stop_loss": position.stop_loss,
+            "initial_stop_loss": position.stop_loss,
+            "risk_amount": risk_amount,
+            "take_profit": position.take_profit,
+            "status": "OPEN",
+            "opened_at": position.opened_at.isoformat(),
+            "account_key": self._account_key,
+        }
         try:
-            self._supabase.insert(
-                "trades",
-                [
-                    {
-                        "mt5_ticket": position.id,
-                        "strategy_name": strategy_name,
-                        # The signal this trade was opened from - the key that joins
-                        # its realized outcome to Claude's shadow review. NULL for
-                        # orphan-recovered trades (no signal row to point at).
-                        "signal_id": signal_id,
-                        "symbol": position.symbol,
-                        "direction": position.direction.value,
-                        "lot_size": position.lot_size,
-                        "entry_price": position.entry_price,
-                        "stop_loss": position.stop_loss,
-                        "initial_stop_loss": position.stop_loss,
-                        "risk_amount": risk_amount,
-                        "take_profit": position.take_profit,
-                        "status": "OPEN",
-                        "opened_at": position.opened_at.isoformat(),
-                        "account_key": self._account_key,
-                    }
-                ],
-            )
+            self._supabase.insert("trades", [row])
             tracked = True
         except Exception:
             # SupabaseClient already retried this past any transient failure, so
-            # reaching here means the row is genuinely not there.
+            # reaching here means the row is genuinely not there. Kept, and tried
+            # again every pass (_retry_unsaved).
             tracked = False
+            if self._unsaved_trades is None:
+                self._unsaved_trades = {}
+            self._unsaved_trades[position.id] = row
             logger.exception("failed to persist opened trade %s", position.id)
 
         logger.info(
@@ -1210,6 +1616,7 @@ class EngineLoop:
         for row in open_trade_rows:
             ticket = row["mt5_ticket"]
             if ticket in open_tickets:
+                (self._unresolved_closes or {}).pop(ticket, None)  # listed again: it never closed
                 continue  # still open
 
             try:
@@ -1218,7 +1625,21 @@ class EngineLoop:
                 logger.exception("failed to fetch closed P&L for ticket %s", ticket)
                 breakdown = None
 
-            net = breakdown.net if breakdown is not None else None
+            if breakdown is None:
+                # NOT CLOSED on this evidence. The position is missing from the
+                # broker's list but its history holds no closing deal - which is
+                # also what a position that is still open looks like when the
+                # deal history is a moment behind, or unreadable. This used to
+                # write CLOSED with no result, permanently: the trade dropped
+                # out of the verdict, the live record and the cap, with nothing
+                # said. A row is closed only on a closing deal; until then it
+                # stays OPEN and is asked about again next pass.
+                self._close_unresolved(row)
+                continue
+            if self._unresolved_closes:
+                self._unresolved_closes.pop(ticket, None)
+
+            net = breakdown.net
             closed = {
                 "status": "CLOSED",
                 "realized_pnl": net,
@@ -1313,6 +1734,268 @@ class EngineLoop:
         except Exception:
             logger.exception("could not measure the excursions of trade %s", row.get("mt5_ticket"))
         return result
+
+    # ------------------------------------------------------------ pause state
+
+    def _load_pause(self) -> tuple[bool, str]:
+        """(paused, since) as remembered on disk. No file means not paused. A
+        file that cannot be read means PAUSED: the only reason one exists is
+        that a pause or a close-all was once asked for, and guessing "resume"
+        is the direction that opens trades."""
+        path = self._pause_file
+        if path is None or not path.exists():
+            return False, ""
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return bool(data.get("paused")), str(data.get("since") or "")
+        except Exception:
+            logger.exception("pause file %s is unreadable - starting paused", path)
+            return True, "unreadable pause file"
+
+    def _save_pause(self, paused: bool, why: str) -> None:
+        path = self._pause_file
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps({
+                    "paused": paused,
+                    "since": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+                    "why": why,
+                }),
+                encoding="utf-8",
+            )
+        except Exception:
+            logger.exception("could not write pause state to %s - it will not survive a restart", path)
+
+    # ------------------------------------------------------- live risk inputs
+
+    def _is_live_engine(self) -> bool:
+        if not self._settings.live_trading_enabled:
+            return False
+        account = self._account()
+        return account is not None and account.account_type == "live"
+
+    def _with_risk_inputs(self, account_state):
+        """The pass's account snapshot plus what the live loss limits need:
+        the risk open on the account right now, and the total made or lost
+        since go-live (DefaultRiskEngine._risk_room). Live only - the lab's
+        sizing never reads either, and must not pay a request for them."""
+        if account_state is None or not is_dataclass(account_state) or not self._is_live_engine():
+            return account_state
+        if self._opened_this_pass:
+            # The snapshot predates the trade this pass has just opened, so its
+            # free margin still counts money that trade has tied up.
+            account_state = self._engine.broker.get_account_state()
+        return replace(account_state, open_risk=self._open_risk(), lifetime_pnl=self._lifetime_pnl())
+
+    def _open_risk(self) -> float | None:
+        """What every position on the account would lose at its current stop,
+        or None if that cannot be known. Counts the pass's snapshot AND what
+        this pass has opened since, so the second signal of a bar sees the
+        first; counts positions the engine does not own, because the account
+        loses the same money whoever opened them. A stop at or past entry
+        risks nothing; no stop at all is unknown, which the budget refuses on."""
+        broker = self._engine.broker
+        if broker is None:
+            return None
+        total = 0.0
+        positions = {p.id: p for p in (*self._pass_positions, *self._opened_this_pass)}
+        for position in positions.values():
+            if position.stop_loss is None:
+                logger.warning("position %s (%s) has no stop - open risk unknown", position.id, position.symbol)
+                return None
+            if position.direction == Direction.LONG:
+                adverse = position.entry_price - position.stop_loss
+            else:
+                adverse = position.stop_loss - position.entry_price
+            if adverse <= 0:
+                continue
+            try:
+                value = broker.get_price_value_per_lot(position.symbol)
+            except Exception:
+                logger.exception("failed to read tick value for %s", position.symbol)
+                return None
+            if not value:
+                return None
+            total += adverse * value * position.lot_size
+        return total
+
+    def _lifetime_pnl(self) -> float | None:
+        """Net result of every closed trade on this account, from our own
+        trades table - or None if the budget is off or the read failed (the
+        budget refuses on None when it is on). Read only when a live signal
+        has fired, so it costs about one small request a trading day."""
+        if self._settings.live_loss_budget_usd <= 0:
+            return None
+        if self._unsaved_trades:
+            return None  # a trade is missing from the record, so its result will be too
+        total = 0.0
+        offset = 0
+        try:
+            while True:
+                page = self._supabase.select(
+                    "trades",
+                    {
+                        "account_key": f"eq.{self._account_key}",
+                        "status": "eq.CLOSED",
+                        "select": "realized_pnl",
+                        "order": "id.asc",
+                        "limit": str(PAGE_ROWS),
+                        "offset": str(offset),
+                    },
+                )
+                total += sum(float(r["realized_pnl"]) for r in page if r.get("realized_pnl") is not None)
+                if len(page) < PAGE_ROWS:
+                    return total
+                offset += len(page)
+        except Exception:
+            logger.exception("could not read the live record for the loss budget")
+            return None
+
+    def _limits_line(self, gate) -> str:
+        """The limits in force, for ENGINE STARTED on a live account - so what
+        the engine will do is stated at every start instead of inferred."""
+        if not self._is_live_engine():
+            return ""
+        s = self._settings
+        bits = [
+            f"cap {s.max_concurrent_trades} open",
+            f"max risk {s.max_risk_pct:g}%/trade",
+            f"daily budget {s.max_daily_loss_pct:g}%" if s.max_daily_loss_pct > 0 else "daily budget OFF",
+            f"loss budget ${s.live_loss_budget_usd:,.0f}" if s.live_loss_budget_usd > 0 else "loss budget OFF",
+        ]
+        lines = ["limits: " + "  ·  ".join(bits)]
+        for name in sorted(gate.eligible):
+            per_pair = gate.symbol_risk_pct.get(name, {})
+            base = gate.risk_pct.get(name)
+            text = f"{name}: {base:g}%" if base is not None else f"{name}: default {s.default_risk_pct:g}%"
+            if per_pair:
+                text += " (" + ", ".join(f"{sym} {pct:g}%" for sym, pct in sorted(per_pair.items())) + ")"
+            lines.append(text)
+        return "\n".join(lines)
+
+    # ------------------------------------------------------ change and stall
+
+    def _announce_gate_changes(self) -> None:
+        """Telegram, once, for each change the registries have just made to
+        who may trade or how much (engine/gating.py::diff_gates). Live only:
+        the lab's toggles move no money."""
+        pop = getattr(self._gate, "pop_changes", None)
+        if pop is None:
+            return
+        changes = pop()
+        if not changes:
+            return
+        for line in changes:
+            logger.warning("REGISTRY CHANGED: %s", line)
+        if self._is_live_engine():
+            _notify_all(self._engine, "gate_changed", gate_changed(self._account_label(), changes))
+
+    def _timing_refusal(self, timeframe: Timeframe, bar_time: datetime) -> str | None:
+        """Why a signal from this bar must not be acted on NOW, or None.
+
+        Too old (Settings.max_signal_age_seconds): not the trade the strategy
+        priced. Or from the future, which no bar is: the broker-clock offset it
+        was stamped with is wrong, and every session window with it - the demo
+        spent three days of 2026-09 trading the Asian session that way. An
+        offset wrong by an hour either way fails one test or the other, so a
+        bad clock can no longer place an order. A bar is stamped with its open;
+        its signal is priced from its close."""
+        closed_at = bar_time + timedelta(seconds=TIMEFRAME_SECONDS[timeframe])
+        age = (datetime.now(timezone.utc) - closed_at).total_seconds()
+        if age < -CLOCK_AHEAD_TOLERANCE_SECONDS:
+            return (
+                f"broker clock looks wrong: this bar closes {-age / 60:.0f} min from now - "
+                "not trading on mislabelled hours"
+            )
+        limit = self._settings.max_signal_age_seconds
+        if limit > 0 and age > limit:
+            return (
+                f"stale signal: its bar closed {age / 60:.0f} min ago (limit {limit / 60:.0f} min) - "
+                "an entry this late is not the trade the strategy priced"
+            )
+        return None
+
+    def _already_traded(self, strategy_name: str, symbol: str, timeframe: Timeframe,
+                        bar_time: datetime) -> str | None:
+        """Why this bar's signal was already acted on before a restart, or None.
+
+        Which bars have been evaluated is remembered in memory only, so for a
+        few minutes after the hour a restart sees the last bar as new. A trade
+        still open is caught by the strategy itself; one that has already
+        closed was not, and was entered a second time. Asked once per symbol
+        after a start, and only when a signal has fired."""
+        closed_at = bar_time + timedelta(seconds=TIMEFRAME_SECONDS[timeframe])
+        for position in self._pass_positions:
+            # The record may not hold it: a fill reported as a timeout, or a row
+            # that could not be written, just before the restart.
+            if (position.symbol == symbol and position.opened_at >= closed_at
+                    and self._ticket_owner.get(position.id, strategy_name) == strategy_name):
+                return f"a position opened on this bar is already at the broker (ticket {position.id})"
+        try:
+            rows = self._supabase.select("trades", {
+                "account_key": f"eq.{self._account_key}",
+                "strategy_name": f"eq.{strategy_name}",
+                "symbol": f"eq.{symbol}",
+                "opened_at": f"gte.{closed_at.isoformat()}",
+                "select": "mt5_ticket",
+                "limit": "1",
+            })
+        except Exception:
+            logger.exception("could not check whether %s %s was already traded", strategy_name, symbol)
+            return "just started, and the trades table could not be read to check this bar was not already traded"
+        if not rows:
+            return None
+        return f"already traded on this bar before the restart (ticket {rows[0].get('mt5_ticket')})"
+
+    def _snapshot_failed(self) -> None:
+        self._snapshot_failures += 1
+        # Only while the market is open - the owner's rule for broker outages
+        # (BROKER_DOWN_ALERT_SECONDS), and this is one.
+        if (self._snapshot_failures >= SNAPSHOT_FAILURE_ALERT_PASSES and not self._snapshot_alerted
+                and market_hours.is_open(datetime.now(timezone.utc))):
+            self._snapshot_alerted = True
+            _notify_all(
+                self._engine,
+                "account_unreadable",
+                account_unreadable(self._account_label(), self._snapshot_failures),
+            )
+
+    def _snapshot_ok(self) -> None:
+        if self._snapshot_alerted:
+            _notify_all(
+                self._engine,
+                "account_readable",
+                engine_event("✅", "ACCOUNT READABLE AGAIN", self._account_label()),
+            )
+        self._snapshot_failures = 0
+        self._snapshot_alerted = False
+
+    def _close_unresolved(self, row: dict) -> None:
+        """A trade row whose position is gone from the broker but has no
+        closing deal (see _reconcile_closed_trades): left OPEN, logged once,
+        and reported once if it is still unresolved after
+        UNRESOLVED_CLOSE_ALERT_SECONDS."""
+        if self._unresolved_closes is None:
+            self._unresolved_closes, self._unresolved_alerted = {}, set()
+        ticket = row["mt5_ticket"]
+        now = time.monotonic()
+        first = self._unresolved_closes.setdefault(ticket, now)
+        if first == now:
+            logger.warning(
+                "trade %s (%s) is not in the broker's open positions and has no closing deal yet - "
+                "left OPEN, will re-check", ticket, row.get("symbol"),
+            )
+        elif now - first >= UNRESOLVED_CLOSE_ALERT_SECONDS and ticket not in self._unresolved_alerted:
+            self._unresolved_alerted.add(ticket)
+            _notify_all(
+                self._engine,
+                "trade_unresolved",
+                trade_unresolved(row.get("symbol", "?"), ticket, row.get("strategy_name", ""),
+                                 self._account_label()),
+            )
 
     def _log_block_once(self, strategy_name: str, reason: str) -> None:
         if self._logged_blocks.get(strategy_name) == reason:

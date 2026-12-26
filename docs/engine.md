@@ -96,8 +96,10 @@ patterns are hypotheses for the backtest, never live changes on their own.
 `RiskEngine.validate_signal()` checks, in order: max concurrent open trades
 (`Settings.max_concurrent_trades`; 12 on the demo lab for data collection, 2 on
 live where it is a real risk control), consecutive losing trades today (3), and
-max daily loss % (3%). The last
-two are computed from **real** MT5 deal history
+max daily loss % (3%). On live the 3% is also a budget checked before sizing
+(lost today + open risk + this trade), and a total loss budget sits beside it
+- see "The rails added after the 2026-12-24 audit" in safety-rails.md. The
+two breakers are computed from **real** MT5 deal history
 (`MT5BrokerAdapter._daily_stats()`), not estimated - this matters, since a
 fake/stale number here would make the safety rail meaningless. See
 [`docs/safety-rails.md`](safety-rails.md).
@@ -146,6 +148,7 @@ run are small.
 
 ```
 python scripts/smoke_test_registry.py    # no external calls - just proves the registry wires up
+python scripts/run_tests.py              # every test, a few at a time; GitHub runs the same on push
 python scripts/run_engine.py             # the real loop - needs MT5 terminal open + logged in
 ```
 

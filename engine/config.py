@@ -83,6 +83,42 @@ class Settings(BaseSettings):
     # positions tie up, which matters only if price gaps through a stop.
     max_margin_use_pct: float = 100.0
 
+    # --- Live loss limits (engine/plugins/risk/default_risk_engine.py) -------
+    # The daily loss cap, as a BUDGET checked before a trade is sized:
+    #   loss already realised today + risk still open + this trade's risk
+    # must fit inside this share of the account. Until 2026-12-26 the cap was a
+    # constant that looked only at losses already realised, so it could not
+    # refuse the trade that broke it: one 7% trade, or 6% + 5% on one bar, went
+    # straight through a "3%" cap, which then printed 11.39% (2026-12-07) and
+    # 15.41% (2026-12-17) after the money was gone. A trade that does not fit
+    # is sized DOWN to what is left, and refused only when what is left cannot
+    # buy the broker's minimum lot. Live only, like every loss rail - the lab
+    # must record every signal.
+    #
+    # The consequence, stated plainly: at 3 no single trade can put more than
+    # 3% of the account at its stop, whatever risk_pct or symbol_risk_pct ask
+    # for. To allow more, raise this deliberately in .env.live.
+    max_daily_loss_pct: float = 3.0
+    # A ceiling on what the live account may lose in total, in account
+    # currency, since it went live: realised losses + risk still open + the
+    # trade being sized. The live strategy runs on live_override, so no
+    # verdict can ever stop it; this is the stop the override never had.
+    # 200 is the figure docs/going-live.md gives for the experiment ("sized as
+    # tuition"). When it is reached the engine opens nothing new, and every
+    # signal it refuses says so on Telegram; raise it in .env.live
+    # (LIVE_LOSS_BUDGET_USD) to go on - a decision, not a drift. 0 or less
+    # switches the limit off.
+    live_loss_budget_usd: float = 200.0
+
+    # Refuse a signal whose bar closed longer ago than this. The strategies
+    # price their stop and target from a bar's close and the backtest fills at
+    # the next bar's open, so an entry minutes later is a different trade: after
+    # a restart, a resume or an outage the loop used to act on the last closed
+    # bar however old it was - up to an hour late. Applies to the lab too: the
+    # criterion is the clock, known before the outcome, so it biases nothing.
+    # 0 switches it off.
+    max_signal_age_seconds: float = 300.0
+
     # Cap on simultaneously open positions PER STRATEGY (not per account).
     #
     # Per-strategy is what makes the lab valid: with a shared pool, strategies

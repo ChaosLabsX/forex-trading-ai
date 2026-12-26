@@ -32,7 +32,10 @@ is **not a safety guard** - on a live account `TEST_MODE=true` is the
 |---|---|---|
 | Max concurrent open trades (`Settings.max_concurrent_trades`, 4) | **per strategy** - each sees only its own positions (`strategy-lab.md`) | both accounts |
 | Consecutive losing trades today (`MAX_CONSECUTIVE_STOP_LOSSES = 3`) | account-wide | **live only** |
-| Max daily loss % (`MAX_DAILY_LOSS_PCT = 3.0`) | account-wide | **live only** |
+| Max daily loss % (`Settings.max_daily_loss_pct`, 3.0) - realised losses, checked at each new signal | account-wide | **live only** |
+| Daily risk **budget** (the same 3%): lost today + risk still open + this trade's risk must fit; a trade that does not is sized down | account-wide, every position on the account | **live only** |
+| Live loss budget (`Settings.live_loss_budget_usd`, $200): total lost since go-live + open risk | account-wide | **live only** |
+| Stale signal (`Settings.max_signal_age_seconds`, 300): a bar's signal is traded within 5 minutes of its close or not at all | per signal | both accounts (a clock rule) |
 
 The two LOSS breakers are gated on `Settings.live_trading_enabled` - the
 explicit real-money switch - and deliberately **not** on `TEST_MODE`, which is
@@ -648,7 +651,143 @@ strategy) - that is the rule as written, now enforced.
 `scripts/test_concurrent_cap.py` (10/10) replays that morning through the real
 pass, risk engine and execution engine; it fails on the code before the fix.
 
+## The rails added after the 2026-12-24 audit
+
+A read-only audit of the whole system against the accounts' own records
+(kept out of this public repo, in `private/`). Each item below was a way for the
+live engine to do something nobody asked for, with nothing said. Tests:
+`scripts/test_risk_budget.py` and `scripts/test_engine_rails.py`, both through
+the real pass on fakes; `scripts/run_tests.py` runs every test file, and
+GitHub runs it on every push (`.github/workflows/engine-tests.yml`). The tests
+were checked by breaking the code in twenty-five places: every break is caught.
+An independent review then found eight more faults by injecting failures into
+simulated trading weeks; all eight are fixed and have a test. What is left is
+under "Known, deliberate gaps".
+
+- **The daily cap could not bind.** It read only losses already realised, so
+  it could refuse the trade *after* the one that broke it. With per-pair risk
+  at 5-7% and two positions allowed, the engine knowingly put 13% of the
+  account at risk on one bar: on 2026-12-17 USDCHF long (6%) and CHFJPY short
+  (5%) - the same bet against the franc - both stopped for -$81.69, and the
+  breaker then printed "daily loss 15.41% >= cap 3.0%"; on 2026-12-07 one 7%
+  trade lost $60.72 and it printed 11.39%. The cap is now a **budget checked
+  before sizing** (`DefaultRiskEngine._risk_room`): capital x 3% - lost today
+  - risk still open. A trade that does not fit is **sized down** to what is
+  left, and refused only when that cannot buy the minimum lot. `capital` is
+  the smaller of balance and equity, so broker credit and floating profit are
+  not staked; since the same date each trade's own `risk_pct` is taken of that
+  figure too (it was equity - and the live account's logged numbers only
+  reconcile if about $170 of its ~$760 in December was credit). "Lost today"
+  includes the entry side of the commission, which it used to miss. Open risk counts every position on the account, including ones
+  opened earlier in the same pass and ones the engine does not own; a position
+  with no stop makes it unknown, and unknown refuses. **Consequence: at 3% no
+  single trade can risk more than 3% of the account, whatever `risk_pct` or
+  `symbol_risk_pct` ask for.** Replayed: 2026-12-17 becomes one trade at 3%
+  and one refusal; 2026-12-07's 7% trade becomes 2.2%.
+- **Nothing bounded what the live experiment could lose in total.** The live
+  strategy runs on `live_override`, which no verdict can revoke.
+  `live_loss_budget_usd` (default 200, the "tuition" figure in
+  `going-live.md`) caps realised loss since go-live plus open risk; at the
+  limit the engine opens nothing and the refusal says to raise
+  `LIVE_LOSS_BUDGET_USD` in `.env.live`. If the live record cannot be read the
+  answer is "no trade", never "no limit".
+- **Pause was a flag in memory.** Pause, pull, restart - the documented deploy
+  - dropped it at the restart, as did a crash or a Windows reboot. It is now
+  kept in `logs/pause-<account>.json` (gitignored, like the clock cache) and
+  ENGINE STARTED says "PAUSED - kept from before the restart". An unreadable
+  file means paused.
+- **Emergency close-all left the engine armed**, so the next bar could reopen
+  what had just been closed, and a close that failed was only a log line. It
+  now pauses first (durably), tries each close up to three times, then reports
+  how many closed and names any that did not. If MT5 will not list the
+  positions, or lists fewer than the record has open, it says so once and keeps
+  trying every few seconds for ten minutes, then names what it could not
+  confirm. It used to report "closing 0 positions" and stop.
+- **A failed MT5 read was an empty answer.** `positions_get()` returning None
+  after an IPC stall read as "no positions"; `history_deals_get()` returning
+  None read as "no losses today". The first made the engine believe it was
+  flat; the second opened both loss breakers. Both now raise unless MT5 itself
+  reports success or not-found (`_fail_unless_empty`), and a pass whose
+  snapshot fails **ends** instead of evaluating against an empty book. So does
+  one where MT5 answers "no positions" while a trade is open on record with no
+  closing deal - which is what a terminal still syncing after a restart says. Five
+  failed passes in a row send one ACCOUNT UNREADABLE alert - while the market
+  is open, like every broker alert.
+- **An order that failed could have filled, and nobody looked again.** A
+  timeout, or a partial fill (which MT5 reports as an error), left a real
+  position with no trades row: outside the cap, never recorded, absent from
+  the dashboard. The adapter now separates a definite no (`OrderRefused`) from
+  an unknown. After an unknown the alert reads ORDER UNCERTAIN, **nothing else
+  opens until the next pass** has read the book again, and three passes look
+  for the fill and take ownership of it (`_adopt_unconfirmed`).
+- **A trade whose database row could not be written** left the cap one pass
+  later. The engine now keeps the row, counts the trade as its own, retries
+  every minute (NOT RECORDED, then RECORDED), and opens nothing new on live
+  while the record is incomplete. The first pass after a start waits until it
+  has read once which positions are its own.
+- **A live position no row accounts for** is reported once (NOT THE ENGINE'S):
+  opened by hand, or a fill the engine never heard of. One with no stop blocks
+  new trades, and the message says so.
+- **A position missing from one read was recorded CLOSED with no result**,
+  permanently. A row is now closed only on a closing deal; without one it
+  stays OPEN, is re-checked every pass, and is reported once after 10 minutes
+  (`CLOSE NOT CONFIRMED`).
+- **A restart traded the last closed bar however old it was** - up to an hour
+  after the close the strategy priced from. See the stale-signal row above. In
+  the first minutes after the hour, when the bar is still fresh, a restart also
+  checks that it was not already traded, so a trade that opened and stopped out
+  is not entered twice.
+- **A wrong broker clock could place orders.** A bar that closes in the future
+  was stamped with a wrong offset, so its session window is wrong too; a bar
+  that looks an hour old is stale. Either way the signal is now refused. The
+  demo traded the Asian session for three days in September 2026 on a clock 31
+  hours ahead; this would have stopped the first order.
+- **The news blackout looked an hour too early.** It measured from the breakout
+  bar's OPEN, so on hourly bars it refused trades entered 30-90 minutes after
+  a release and never one entered minutes before it - the one the rule is for.
+  It now takes the bar and measures from its close, which is the entry
+  (`_common.news_blackout`), in every strategy; `ema_trend_v1` had its own copy
+  of the same mistake. Rare in practice: 16 of the ~60 days' `london_breakout_v1`
+  evaluations were refused by it across both accounts. The backtest replays no
+  calendar, so no backtest figure changes.
+- **Guard 2 (`accounts.enabled`) was read once per process.** Disabling the
+  account stopped nothing until a restart, while the health check already
+  said blocked. It is re-read with the registries (every 30 s) and fails
+  closed.
+- **A change to live risk or to who may trade was silent.** The live engine
+  now sends `SETTINGS CHANGED` with one line per change
+  (`engine/gating.py::diff_gates`) - comparing only registries it actually
+  read, so a Supabase outage is never announced as a change - ENGINE STARTED
+  states the limits in force, and `check_engine_health.py` prints per-pair risk (it used to print
+  0.75% for pairs risking 7%).
+- **One AI review could freeze the loop.** The review runs on the thread that
+  also moves stops and polls for close-all, and the SDK's own limit is 10
+  minutes a try, three tries. The loop now waits at most 45 s
+  (`AI_REVIEW_TIMEOUT_SECONDS`), discards a late verdict, and runs one review
+  per tick so stops and commands are looked at in between.
+- **READY could be granted against a failed backtest.** See
+  `strategy-lab.md`: it now also needs `status: passed` in
+  `config/screens.yaml`.
+
 ## Known, deliberate gaps (not bugs - documented so they aren't "discovered" again)
+
+- **No netting of exposure by currency.** USDCHF long and CHFJPY short are two
+  positions and one bet. Nothing recognises that; the daily risk budget bounds
+  what the two can lose together (3%), which is why this is a gap and not an
+  emergency.
+- **Two ways past a limit remain, both needing several failures at once.** In
+  24 simulated trading weeks with random faults injected, 18 broke a limit
+  before the review's fixes and 2 after. (1) An order times out, fills all the
+  same, and the engine restarts before the next pass: the new process does not
+  know the position is its own, so the cap of 2 can become 3. The daily budget
+  still counts it, and the owner is told (NOT THE ENGINE'S). (2) MT5 lists
+  nothing, just after a restart, while a position opened BY HAND is on: no
+  record says it exists, so the budget is over by that position's own risk.
+- **READY is still a fixed-sample test applied at every look.** A strategy
+  with no edge is labelled READY at some point in its first 400 trades about
+  10% of the time, not 2.5%. The backtest-screen condition closes the
+  practical hole (nothing has passed a screen); the sequential rule itself is
+  unchanged.
 
 - **News blackout is a best-effort filter, not a guarantee.**
   `ForexFactoryNewsProvider` (registered as `forexfactory`) pulls the free

@@ -22,9 +22,12 @@ type Props = {
    * lab by definition, so these tiles must not change meaning when the account
    * filter moves. */
   labAccountKey: string | null;
+  /** The two demo-lab tiles. Off on the live view, where they were the only
+   * figures in R and nothing said they were not the live account's. */
+  showLab: boolean;
 };
 
-export function StatTiles({ health, openTrades, strategies, evaluations, closedTrades, labAccountKey }: Props) {
+export function StatTiles({ health, openTrades, strategies, evaluations, closedTrades, labAccountKey, showLab }: Props) {
   // Headline the engines that are meant to be running; per-account detail lives
   // in the Accounts section.
   const expected = health.filter((h) => h.account.enabled);
@@ -106,8 +109,10 @@ export function StatTiles({ health, openTrades, strategies, evaluations, closedT
         </div>
       </div>
 
+      {showLab && (
+        <>
       <div className="tile">
-        <div className="tile-label">Best expectancy</div>
+        <div className="tile-label">Best expectancy (demo)</div>
         <div
           className={`tile-value ${
             ciLow != null && ciLow > 0 ? "pnl-pos" : expectancy != null && expectancy < 0 ? "pnl-neg" : ""
@@ -135,6 +140,8 @@ export function StatTiles({ health, openTrades, strategies, evaluations, closedT
             : "No strategies registered"}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

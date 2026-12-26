@@ -1,0 +1,398 @@
+broker UTC offset not measurable yet: EURUSD is not ticking (market closed?). Timestamps are on hold until it is.
+broker UTC offset not measurable yet: EURUSD is not ticking (market closed?). Timestamps are on hold until it is.
+Broker clock: market closed, so checked on the bars - 831 of 835 EURUSD weeks open Monday 00:00 server time, 56 of the 56 in which US and European clocks disagree. New-York-close convention confirmed.
+
+Backtesting 'london_breakout_v1' over 16 instrument(s)
+  entry H1  ·  timeframes H1(300)
+
+Per-instrument (net of costs):
+
+  (EURUSD: 99998 H1 bars, from 2010-11-17)
+  (EURUSD: spread 1.0 points, median over 15 ordinary trading hours)
+EURUSD:
+  trades           690  (224W / 356L / 110 at moved stop / 0 timeout)
+  win rate         32.5%  (target hits, of resolved)
+  net positive     32.5% of trades
+  total R          gross -19.44   net -64.33   (costs cut 44.88R)
+  financing        +0.02R in total, +0.000R a trade  (overnight swap, inside net)
+  expectancy       -0.093 R/trade
+  avg win / loss   +1.44R / -1.07R
+  profit factor    0.83
+  cost per trade   median 0.062R  p95 0.110R  max 0.186R
+  max drawdown     69.59R
+  longest losing   15 in a row
+  expectancy 95%CI [-0.176, -0.009] R/trade  -> edge negative
+  GROSS expectancy -0.028 R/trade  95%CI [-0.111, +0.056]  -> signal not distinguishable from zero
+  net w/o financing -0.093 R/trade  95%CI [-0.176, -0.009]
+
+  (GBPUSD: 99998 H1 bars, from 2010-11-17)
+  (GBPUSD: spread 2.0 points, median over 15 ordinary trading hours)
+GBPUSD:
+  trades           948  (314W / 500L / 134 at moved stop / 0 timeout)
+  win rate         33.1%  (target hits, of resolved)
+  net positive     33.1% of trades
+  total R          gross -29.94   net -81.42   (costs cut 51.48R)
+  financing        -0.23R in total, -0.000R a trade  (overnight swap, inside net)
+  expectancy       -0.086 R/trade
+  avg win / loss   +1.44R / -1.05R
+  profit factor    0.85
+  cost per trade   median 0.052R  p95 0.082R  max 0.117R
+  max drawdown     92.24R
+  longest losing   13 in a row
+  expectancy 95%CI [-0.157, -0.013] R/trade  -> edge negative
+  GROSS expectancy -0.032 R/trade  95%CI [-0.103, +0.041]  -> signal not distinguishable from zero
+  net w/o financing -0.086 R/trade  95%CI [-0.157, -0.013]
+
+  (USDJPY: 99998 H1 bars, from 2010-11-18)
+  (USDJPY: spread 1.0 points, median over 15 ordinary trading hours)
+USDJPY:
+  trades           192  (68W / 98L / 26 at moved stop / 0 timeout)
+  win rate         35.4%  (target hits, of resolved)
+  net positive     35.4% of trades
+  total R          gross +4.58   net -15.98   (costs cut 20.56R)
+  financing        +0.32R in total, +0.002R a trade  (overnight swap, inside net)
+  expectancy       -0.083 R/trade
+  avg win / loss   +1.41R / -1.11R
+  profit factor    0.86
+  cost per trade   median 0.101R  p95 0.208R  max 0.275R
+  max drawdown     30.73R
+  longest losing   10 in a row
+  expectancy 95%CI [-0.242, +0.078] R/trade  -> edge not distinguishable from zero
+  GROSS expectancy +0.024 R/trade  95%CI [-0.134, +0.185]  -> signal not distinguishable from zero
+  net w/o financing -0.085 R/trade  95%CI [-0.244, +0.077]
+
+  (XAUUSD: 69610 H1 bars, from 1998-04-21; tested from 2016-01-03, daily-only before)
+  (XAUUSD: spread 8.0 points, median over 15 ordinary trading hours)
+XAUUSD:
+  trades           228  (82W / 118L / 28 at moved stop / 0 timeout)
+  win rate         36.0%  (target hits, of resolved)
+  net positive     36.4% of trades
+  total R          gross +5.13   net -6.24   (costs cut 11.37R)
+  financing        -0.54R in total, -0.002R a trade  (overnight swap, inside net)
+  expectancy       -0.027 R/trade
+  avg win / loss   +1.45R / -1.05R
+  profit factor    0.95
+  cost per trade   median 0.044R  p95 0.091R  max 0.115R
+  max drawdown     16.95R
+  longest losing   9 in a row
+  expectancy 95%CI [-0.175, +0.123] R/trade  -> edge not distinguishable from zero
+  GROSS expectancy +0.022 R/trade  95%CI [-0.124, +0.172]  -> signal not distinguishable from zero
+  net w/o financing -0.025 R/trade  95%CI [-0.172, +0.125]
+
+  (AUDUSD: 99998 H1 bars, from 2010-11-18)
+  (AUDUSD: spread 1.0 points, median over 15 ordinary trading hours)
+AUDUSD:
+  trades           111  (34W / 57L / 20 at moved stop / 0 timeout)
+  win rate         30.6%  (target hits, of resolved)
+  net positive     30.6% of trades
+  total R          gross -6.14   net -13.10   (costs cut 6.96R)
+  financing        -0.07R in total, -0.001R a trade  (overnight swap, inside net)
+  expectancy       -0.118 R/trade
+  avg win / loss   +1.44R / -1.06R
+  profit factor    0.79
+  cost per trade   median 0.058R  p95 0.104R  max 0.148R
+  max drawdown     19.78R
+  longest losing   8 in a row
+  expectancy 95%CI [-0.314, +0.088] R/trade  -> edge not distinguishable from zero
+  GROSS expectancy -0.055 R/trade  95%CI [-0.252, +0.151]  -> signal not distinguishable from zero
+  net w/o financing -0.117 R/trade  95%CI [-0.314, +0.089]
+
+  (USDCAD: 12333 H1 bars, from 2025-01-01)
+  (USDCAD: spread 2.0 points, median over 15 ordinary trading hours)
+USDCAD:
+  trades           68  (25W / 36L / 7 at moved stop / 0 timeout)
+  win rate         36.8%  (target hits, of resolved)
+  net positive     36.8% of trades
+  total R          gross +1.52   net -5.92   (costs cut 7.45R)
+  expectancy       -0.087 R/trade
+  avg win / loss   +1.40R / -1.11R
+  profit factor    0.85
+  cost per trade   median 0.113R  p95 0.153R  max 0.178R
+  max drawdown     15.53R
+  longest losing   13 in a row
+  expectancy 95%CI [-0.361, +0.190] R/trade  -> edge not distinguishable from zero
+  GROSS expectancy +0.022 R/trade  95%CI [-0.250, +0.296]  -> signal not distinguishable from zero
+
+  (USDCHF: 99998 H1 bars, from 2010-11-18)
+  (USDCHF: spread 1.0 points, median over 15 ordinary trading hours)
+USDCHF:
+  trades           920  (289W / 478L / 153 at moved stop / 0 timeout)
+  win rate         31.4%  (target hits, of resolved)
+  net positive     31.5% of trades
+  total R          gross -45.07   net -103.71   (costs cut 58.64R)
+  financing        +0.15R in total, +0.000R a trade  (overnight swap, inside net)
+  expectancy       -0.113 R/trade
+  avg win / loss   +1.43R / -1.06R
+  profit factor    0.80
+  cost per trade   median 0.064R  p95 0.095R  max 0.140R
+  max drawdown     120.69R
+  longest losing   14 in a row
+  expectancy 95%CI [-0.184, -0.040] R/trade  -> edge negative
+  GROSS expectancy -0.049 R/trade  95%CI [-0.120, +0.024]  -> signal not distinguishable from zero
+  net w/o financing -0.113 R/trade  95%CI [-0.184, -0.041]
+
+  (NZDUSD: 99998 H1 bars, from 2010-11-17)
+  (NZDUSD: spread 1.0 points, median over 15 ordinary trading hours)
+NZDUSD:
+  trades           155  (48W / 86L / 21 at moved stop / 0 timeout)
+  win rate         31.0%  (target hits, of resolved)
+  net positive     31.0% of trades
+  total R          gross -14.30   net -24.26   (costs cut 9.95R)
+  financing        +0.01R in total, +0.000R a trade  (overnight swap, inside net)
+  expectancy       -0.156 R/trade
+  avg win / loss   +1.43R / -1.07R
+  profit factor    0.74
+  cost per trade   median 0.059R  p95 0.110R  max 0.143R
+  max drawdown     36.29R
+  longest losing   12 in a row
+  expectancy 95%CI [-0.328, +0.021] R/trade  -> edge not distinguishable from zero
+  GROSS expectancy -0.092 R/trade  95%CI [-0.263, +0.086]  -> signal not distinguishable from zero
+  net w/o financing -0.157 R/trade  95%CI [-0.328, +0.021]
+
+  (EURJPY: 99998 H1 bars, from 2010-11-17)
+  (EURJPY: spread 5.0 points, median over 15 ordinary trading hours)
+EURJPY:
+  trades           294  (98W / 136L / 60 at moved stop / 0 timeout)
+  win rate         33.3%  (target hits, of resolved)
+  net positive     33.3% of trades
+  total R          gross +10.62   net -16.73   (costs cut 27.35R)
+  financing        -0.19R in total, -0.001R a trade  (overnight swap, inside net)
+  expectancy       -0.057 R/trade
+  avg win / loss   +1.40R / -1.09R
+  profit factor    0.89
+  cost per trade   median 0.089R  p95 0.151R  max 0.193R
+  max drawdown     47.41R
+  longest losing   14 in a row
+  expectancy 95%CI [-0.184, +0.071] R/trade  -> edge not distinguishable from zero
+  GROSS expectancy +0.036 R/trade  95%CI [-0.091, +0.165]  -> signal not distinguishable from zero
+  net w/o financing -0.056 R/trade  95%CI [-0.184, +0.072]
+
+  (GBPJPY: 99998 H1 bars, from 2010-11-18)
+  (GBPJPY: spread 6.0 points, median over 15 ordinary trading hours)
+GBPJPY:
+  trades           456  (158W / 217L / 81 at moved stop / 0 timeout)
+  win rate         34.6%  (target hits, of resolved)
+  net positive     34.6% of trades
+  total R          gross +19.84   net -14.86   (costs cut 34.70R)
+  financing        +0.01R in total, +0.000R a trade  (overnight swap, inside net)
+  expectancy       -0.033 R/trade
+  avg win / loss   +1.42R / -1.08R
+  profit factor    0.94
+  cost per trade   median 0.074R  p95 0.115R  max 0.152R
+  max drawdown     27.70R
+  longest losing   14 in a row
+  expectancy 95%CI [-0.138, +0.071] R/trade  -> edge not distinguishable from zero
+  GROSS expectancy +0.043 R/trade  95%CI [-0.061, +0.147]  -> signal not distinguishable from zero
+  net w/o financing -0.033 R/trade  95%CI [-0.138, +0.071]
+
+  (EURGBP: 99998 H1 bars, from 2010-11-18)
+  (EURGBP: spread 2.0 points, median over 15 ordinary trading hours)
+EURGBP:
+  trades           1430  (483W / 737L / 210 at moved stop / 0 timeout)
+  win rate         33.8%  (target hits, of resolved)
+  net positive     33.8% of trades
+  total R          gross -13.75   net -141.15   (costs cut 127.40R)
+  financing        -0.26R in total, -0.000R a trade  (overnight swap, inside net)
+  expectancy       -0.099 R/trade
+  avg win / loss   +1.41R / -1.09R
+  profit factor    0.83
+  cost per trade   median 0.084R  p95 0.148R  max 0.227R
+  max drawdown     147.04R
+  longest losing   14 in a row
+  expectancy 95%CI [-0.157, -0.041] R/trade  -> edge negative
+  GROSS expectancy -0.010 R/trade  95%CI [-0.068, +0.048]  -> signal not distinguishable from zero
+  net w/o financing -0.099 R/trade  95%CI [-0.157, -0.041]
+
+  (AUDJPY: 12333 H1 bars, from 2025-01-01)
+  (AUDJPY: spread 3.0 points, median over 15 ordinary trading hours)
+AUDJPY:
+  trades           13  (4W / 6L / 3 at moved stop / 0 timeout)
+  win rate         30.8%  (target hits, of resolved)
+  net positive     30.8% of trades
+  total R          gross -0.09   net -1.14   (costs cut 1.05R)
+  expectancy       -0.088 R/trade
+  avg win / loss   +1.41R / -1.09R
+  profit factor    0.83
+  cost per trade   median 0.083R  p95 0.129R  max 0.129R
+  max drawdown     5.68R
+  longest losing   7 in a row
+  expectancy 95%CI [-0.663, +0.496] R/trade  -> edge not distinguishable from zero
+  GROSS expectancy -0.007 R/trade  95%CI [-0.577, +0.569]  -> signal not distinguishable from zero
+
+  (EURAUD: 99998 H1 bars, from 2010-11-18)
+  (EURAUD: spread 5.0 points, median over 15 ordinary trading hours)
+EURAUD:
+  trades           209  (77W / 101L / 31 at moved stop / 0 timeout)
+  win rate         36.8%  (target hits, of resolved)
+  net positive     36.8% of trades
+  total R          gross +14.48   net -1.05   (costs cut 15.53R)
+  financing        -0.12R in total, -0.001R a trade  (overnight swap, inside net)
+  expectancy       -0.005 R/trade
+  avg win / loss   +1.42R / -1.07R
+  profit factor    0.99
+  cost per trade   median 0.072R  p95 0.115R  max 0.141R
+  max drawdown     20.67R
+  longest losing   16 in a row
+  expectancy 95%CI [-0.162, +0.152] R/trade  -> edge not distinguishable from zero
+  GROSS expectancy +0.069 R/trade  95%CI [-0.088, +0.227]  -> signal not distinguishable from zero
+  net w/o financing -0.004 R/trade  95%CI [-0.161, +0.153]
+
+  (GBPAUD: 99998 H1 bars, from 2010-11-17)
+  (GBPAUD: spread 5.0 points, median over 15 ordinary trading hours)
+GBPAUD:
+  trades           286  (95W / 146L / 45 at moved stop / 0 timeout)
+  win rate         33.2%  (target hits, of resolved)
+  net positive     33.2% of trades
+  total R          gross -3.06   net -19.44   (costs cut 16.37R)
+  financing        -0.06R in total, -0.000R a trade  (overnight swap, inside net)
+  expectancy       -0.068 R/trade
+  avg win / loss   +1.45R / -1.06R
+  profit factor    0.88
+  cost per trade   median 0.055R  p95 0.088R  max 0.113R
+  max drawdown     25.55R
+  longest losing   11 in a row
+  expectancy 95%CI [-0.196, +0.063] R/trade  -> edge not distinguishable from zero
+  GROSS expectancy -0.011 R/trade  95%CI [-0.139, +0.120]  -> signal not distinguishable from zero
+  net w/o financing -0.068 R/trade  95%CI [-0.196, +0.063]
+
+  (CADJPY: 12333 H1 bars, from 2025-01-01)
+  (CADJPY: spread 3.0 points, median over 15 ordinary trading hours)
+CADJPY:
+  trades           32  (15W / 15L / 2 at moved stop / 0 timeout)
+  win rate         46.9%  (target hits, of resolved)
+  net positive     46.9% of trades
+  total R          gross +7.45   net +3.99   (costs cut 3.46R)
+  expectancy       +0.125 R/trade
+  avg win / loss   +1.38R / -1.11R
+  profit factor    1.24
+  cost per trade   median 0.118R  p95 0.160R  max 0.167R
+  max drawdown     7.88R
+  longest losing   9 in a row
+  expectancy 95%CI [-0.297, +0.535] R/trade  -> edge not distinguishable from zero
+  GROSS expectancy +0.233 R/trade  95%CI [-0.189, +0.642]  -> signal not distinguishable from zero
+
+  (CHFJPY: 99998 H1 bars, from 2010-11-18)
+  (CHFJPY: spread 4.0 points, median over 15 ordinary trading hours)
+CHFJPY:
+  trades           435  (153W / 208L / 74 at moved stop / 0 timeout)
+  win rate         35.2%  (target hits, of resolved)
+  net positive     35.2% of trades
+  total R          gross +21.29   net -21.22   (costs cut 42.51R)
+  financing        -0.18R in total, -0.000R a trade  (overnight swap, inside net)
+  expectancy       -0.049 R/trade
+  avg win / loss   +1.40R / -1.10R
+  profit factor    0.91
+  cost per trade   median 0.093R  p95 0.163R  max 0.235R
+  max drawdown     40.36R
+  longest losing   12 in a row
+  expectancy 95%CI [-0.157, +0.058] R/trade  -> edge not distinguishable from zero
+  GROSS expectancy +0.049 R/trade  95%CI [-0.059, +0.155]  -> signal not distinguishable from zero
+  net w/o financing -0.048 R/trade  95%CI [-0.156, +0.058]
+
+============================================================
+History span of signals: 2010-12-09 07:00:00+00:00  ->  2026-12-23 10:00:00+00:00
+Commission assumed: $7.00 round-turn per 1.0 lot on FX and metals, none on indices, energies and crypto (as this account's deals show)
+Trade rate: 403/year  ->  ~0.2 years to reach 100 live trades
+
+Stop management (as the engine trades): stop to entry at +1R, trailing 1R behind past +2R
+
+ALL INSTRUMENTS:
+  trades           6467  (2167W / 3295L / 1005 at moved stop / 0 timeout)
+  win rate         33.5%  (target hits, of resolved)
+  net positive     33.5% of trades
+  total R          gross -46.90   net -526.58   (costs cut 479.68R)
+  financing        -1.14R in total, -0.000R a trade  (overnight swap, inside net)
+  expectancy       -0.081 R/trade
+  avg win / loss   +1.42R / -1.07R
+  profit factor    0.85
+  cost per trade   median 0.068R  p95 0.133R  max 0.275R
+  max drawdown     553.81R
+  longest losing   20 in a row
+  expectancy 95%CI [-0.109, -0.054] R/trade  -> edge negative
+  GROSS expectancy -0.007 R/trade  95%CI [-0.035, +0.020]  -> signal not distinguishable from zero
+  net w/o financing -0.081 R/trade  95%CI [-0.109, -0.054]
+
+ALL INSTRUMENTS, stops held FIXED (the pre-2026-10-12 model):
+  trades           6467  (2588W / 3879L / 0 timeout)
+  win rate         40.0%  (target hits, of resolved)
+  net positive     40.0% of trades
+  total R          gross +2.57   net -478.08   (costs cut 480.66R)
+  financing        -2.12R in total, -0.000R a trade  (overnight swap, inside net)
+  expectancy       -0.074 R/trade
+  avg win / loss   +1.43R / -1.07R
+  profit factor    0.89
+  cost per trade   median 0.068R  p95 0.133R  max 0.275R
+  max drawdown     509.07R
+  longest losing   19 in a row
+  expectancy 95%CI [-0.104, -0.045] R/trade  -> edge negative
+  GROSS expectancy +0.000 R/trade  95%CI [-0.030, +0.030]  -> signal not distinguishable from zero
+  net w/o financing -0.074 R/trade  95%CI [-0.104, -0.044]
+
+Managed vs fixed: 1005 of 6467 trades end differently; expectancy -0.081R vs -0.074R (-0.007R per trade)
+
+Chronological stability (does the edge persist across time?):
+
+  first half:
+  trades           3233  (1097W / 1637L / 499 at moved stop / 0 timeout)
+  win rate         33.9%  (target hits, of resolved)
+  net positive     33.9% of trades
+  total R          gross +7.75   net -209.30   (costs cut 217.05R)
+  financing        -1.25R in total, -0.000R a trade  (overnight swap, inside net)
+  expectancy       -0.065 R/trade
+  avg win / loss   +1.43R / -1.07R
+  profit factor    0.88
+  cost per trade   median 0.062R  p95 0.114R  max 0.275R
+  max drawdown     219.99R
+  longest losing   20 in a row
+  expectancy 95%CI [-0.102, -0.025] R/trade  -> edge negative
+  GROSS expectancy +0.002 R/trade  95%CI [-0.035, +0.042]  -> signal not distinguishable from zero
+  net w/o financing -0.064 R/trade  95%CI [-0.102, -0.025]
+
+  second half:
+  trades           3234  (1070W / 1658L / 506 at moved stop / 0 timeout)
+  win rate         33.1%  (target hits, of resolved)
+  net positive     33.1% of trades
+  total R          gross -54.65   net -317.28   (costs cut 262.63R)
+  financing        +0.10R in total, +0.000R a trade  (overnight swap, inside net)
+  expectancy       -0.098 R/trade
+  avg win / loss   +1.42R / -1.08R
+  profit factor    0.83
+  cost per trade   median 0.075R  p95 0.143R  max 0.227R
+  max drawdown     338.27R
+  longest losing   19 in a row
+  expectancy 95%CI [-0.136, -0.059] R/trade  -> edge negative
+  GROSS expectancy -0.017 R/trade  95%CI [-0.055, +0.022]  -> signal not distinguishable from zero
+  net w/o financing -0.098 R/trade  95%CI [-0.136, -0.059]
+
+Caveats - read before trusting any number above:
+  - Costs use each symbol's typical recent spread for every year; real ones widen at news and were wider in the past.
+  - Commission is an assumption (COMMISSION_PER_LOT_ROUNDTURN) - set it to your schedule.
+  - Intrabar order is unknown; same-bar stop+target counts as a loss (conservative).
+  - Stops are managed once per entry-timeframe bar, after its worst price; the engine checks every 5s.
+  - Overnight financing uses TODAY's swap rates for every year; rates and their sign have changed.
+  - Index prices fall on ex-dividend days and the CFD credits a long for it; that credit is not modelled.
+  - One broker, one account, one historical path. Demo spreads differ from live.
+  - Parameters were NOT optimised here, but this is still in-sample, not walk-forward.
+  - A positive, tight, above-zero CI means 'worth forward-testing', not 'guaranteed'.
+
+============================================================
+PRE-REGISTERED CHECKS (docs/research-log.md, 2026-11-03) - net R, managed stops
+A rule PASSES only if its CI is entirely above zero AND both halves are positive.
+
+  H1 - by the hour (UTC) the breakout bar opened:
+    07:00 bar                         2803 trades  -0.078R  CI [-0.120, -0.037]  halves -0.084 / -0.072  wins 34%
+    08:00 bar                         1672 trades  -0.089R  CI [-0.141, -0.036]  halves -0.079 / -0.099  wins 33%
+    09:00 bar                         1103 trades  -0.076R  CI [-0.142, -0.009]  halves -0.008 / -0.144  wins 33%
+    10:00 bar                          889 trades  -0.085R  CI [-0.161, -0.009]  halves -0.068 / -0.102  wins 34%
+
+  H2 - by commission as a share of the risk:
+    under 0.08R                       5540 trades  -0.061R  CI [-0.091, -0.032]  halves -0.060 / -0.062  wins 34%
+    0.08R - 0.12R                      782 trades  -0.181R  CI [-0.258, -0.101]  halves -0.145 / -0.217  wins 32%
+    0.12R and over                     145 trades  -0.327R  CI [-0.501, -0.152]  halves -0.334 / -0.320  wins 27%
+
+  The rules, judged:
+    H1: 07:00 bar only                2803 trades  -0.078R  CI [-0.120, -0.037]  halves -0.084 / -0.072  wins 34%   fail
+    H2: commission < 0.08R only       5540 trades  -0.061R  CI [-0.091, -0.032]  halves -0.060 / -0.062  wins 34%   fail
+    H1 + H2 together                  2393 trades  -0.062R  CI [-0.106, -0.016]  halves -0.080 / -0.043  wins 34%   fail
+    (every trade, for reference)      6467 trades  -0.081R  CI [-0.109, -0.054]  halves -0.065 / -0.098  wins 34%
+

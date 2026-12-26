@@ -6,6 +6,14 @@ from datetime import datetime
 from engine.core.models import AccountState, ClosedTradePnl, Direction, Position
 
 
+class OrderRefused(RuntimeError):
+    """The broker answered, and the answer was no: no position exists.
+
+    place_order raises this ONLY when that is certain. Any other exception from
+    it means the outcome is unknown - the order may have filled - and the
+    engine then opens nothing more until it has looked again."""
+
+
 class BrokerAdapter(ABC):
     """Auth + account state + order lifecycle for a specific broker/terminal."""
 

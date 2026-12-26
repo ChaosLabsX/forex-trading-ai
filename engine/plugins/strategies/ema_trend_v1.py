@@ -4,6 +4,7 @@ from engine.config import Settings
 from engine.core.interfaces.strategy import StrategyContext, StrategyEvaluation, StrategyPlugin
 from engine.core.models import Direction, PositionStatus, Signal, Timeframe
 from engine.indicators import adx, atr, ema_series
+from engine.plugins.strategies._common import news_blackout
 
 REGIME_TIMEFRAME = Timeframe.H4
 ENTRY_TIMEFRAME = Timeframe.H1
@@ -22,7 +23,6 @@ TARGET_ATR_MULTIPLE = 2.0
 SESSION_START_UTC_HOUR = 12
 SESSION_END_UTC_HOUR = 16
 
-NEWS_BLACKOUT_MINUTES = 30
 # Widened from 4 symbols to 16. The logic is unchanged - this is purely a data
 # rate decision. At 4 symbols this strategy produced ~19 trades/year, so the
 # lab's 100-trade bar was ~5 years away and the verdict would never arrive.
@@ -86,15 +86,11 @@ class EMATrendStrategy(StrategyPlugin):
                 None, f"outside London/NY session overlap (bar hour {latest_bar_time.hour:02d}:00 UTC)"
             )
 
-        relevant_currencies = INSTRUMENT_CURRENCIES.get(context.symbol, ())
-        for event in context.upcoming_news:
-            if event.currency not in relevant_currencies or event.impact != "high":
-                continue
-            minutes_away = abs((event.time - latest_bar_time).total_seconds()) / 60
-            if minutes_away <= NEWS_BLACKOUT_MINUTES:
-                return StrategyEvaluation(
-                    None, f"news blackout: {event.currency} '{event.title}' within {NEWS_BLACKOUT_MINUTES}min"
-                )
+        # The shared rule, not a copy of it: this file's own copy had the same
+        # wrong anchor (see news_blackout).
+        blackout = news_blackout(context, h1[-1])
+        if blackout:
+            return StrategyEvaluation(None, blackout)
 
         ema_fast_h4 = ema_series([c.close for c in h4], REGIME_FAST_EMA)[-1]
         ema_slow_h4 = ema_series([c.close for c in h4], REGIME_SLOW_EMA)[-1]

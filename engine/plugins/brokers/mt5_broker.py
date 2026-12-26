@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 import MetaTrader5 as mt5
 
 from engine.config import Settings
-from engine.core.interfaces.broker import BrokerAdapter
+from engine.core.interfaces.broker import BrokerAdapter, OrderRefused
 from engine.core.models import AccountState, ClosedTradePnl, Direction, Position, PositionStatus
 from engine.sizing import SymbolLimits
 from engine.plugins.brokers.mt5_time import ServerClock, clock_cache_path
@@ -29,6 +29,15 @@ _ORDER_TYPE = {
 
 class MT5ConnectionError(RuntimeError):
     pass
+
+
+class MT5OrderRefused(MT5ConnectionError, OrderRefused):
+    """A definite no. See OrderRefused."""
+
+
+# Answers to an order that do NOT say no: placed, partly filled, processing
+# error, timed out, connection lost. A timeout has filled here before.
+_MAY_HAVE_FILLED = frozenset({10008, 10010, 10011, 10012, 10031})
 
 
 # What MT5's trade retcodes actually mean. The bare number is unreadable in an
@@ -53,6 +62,35 @@ _RETCODE_MEANING = {
     10031: "no connection to the trade server",
     10034: "volume limit reached for this symbol",
 }
+
+
+# last_error() codes that mean "the call worked and there is nothing to return".
+# Everything else beside a None result is a failed read: an IPC stall
+# ([-10001] send failed, [-10005] timeout), a terminal still syncing, a lost
+# connection. getattr with MT5's documented values, so the tests' stand-in
+# module needs neither constant.
+_NOTHING_THERE = frozenset({getattr(mt5, "RES_S_OK", 1), getattr(mt5, "RES_E_NOT_FOUND", -4)})
+
+
+def _fail_unless_empty(call: str) -> None:
+    """Call when an MT5 read returned None. Raises unless MT5 says the read
+    itself succeeded and simply found nothing.
+
+    None used to be read as "nothing there" everywhere, which is the dangerous
+    direction for the two reads the rails stand on. positions_get() failing
+    once made the engine believe the account was flat: reconciliation then
+    marked every OPEN trade row closed, the position cap stopped counting
+    them, and the strategy was free to open them again. history_deals_get()
+    failing read as "no losses today", which opens both loss breakers. A read
+    that failed must stop the pass, not answer it - the pass runs again in a
+    minute, and positions keep their broker-side stops meanwhile.
+
+    Must be called straight after the read: last_error() reports the most
+    recent MT5 call."""
+    code, message = mt5.last_error()
+    if code in _NOTHING_THERE:
+        return
+    raise MT5ConnectionError(f"{call} failed: [{code}] {message}")
 
 
 def _trade_error(action: str, result) -> str:
@@ -342,6 +380,9 @@ class MT5BrokerAdapter(BrokerAdapter):
         utc_today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
         utc_now = datetime.now(timezone.utc)
         deals = mt5.history_deals_get(utc_today_start - timedelta(hours=12), utc_now + timedelta(hours=12))
+        if deals is None:
+            # An unreadable history is not "no losses today" - see _fail_unless_empty.
+            _fail_unless_empty("history_deals_get()")
         if not deals:
             return 0.0, 0
 
@@ -349,7 +390,16 @@ class MT5BrokerAdapter(BrokerAdapter):
             (d for d in deals if d.entry == mt5.DEAL_ENTRY_OUT and self._to_utc(d.time) >= utc_today_start),
             key=lambda d: d.time,
         )
-        daily_pnl = sum(d.profit + d.swap + d.commission for d in closing_deals)
+        # Commission is charged on entry AND exit (see summarize_closed_deals),
+        # so the closing deals alone understate every loss by half the fee -
+        # about 0.04R a trade here. The daily cap and the risk budget both read
+        # this figure, so the entry side of each position closed today counts.
+        closed_ids = {d.position_id for d in closing_deals if getattr(d, "position_id", 0)}
+        entry_costs = sum(
+            d.commission + d.swap for d in deals
+            if d.entry != mt5.DEAL_ENTRY_OUT and getattr(d, "position_id", 0) in closed_ids
+        )
+        daily_pnl = sum(d.profit + d.swap + d.commission for d in closing_deals) + entry_costs
 
         consecutive_losses = 0
         for deal in reversed(closing_deals):
@@ -362,6 +412,8 @@ class MT5BrokerAdapter(BrokerAdapter):
     def get_open_positions(self) -> list[Position]:
         raw = mt5.positions_get()
         if raw is None:
+            # An unreadable book is not a flat account - see _fail_unless_empty.
+            _fail_unless_empty("positions_get()")
             return []
         return [self._to_position(p) for p in raw]
 
@@ -375,7 +427,7 @@ class MT5BrokerAdapter(BrokerAdapter):
     ) -> Position:
         tick = mt5.symbol_info_tick(symbol)
         if tick is None:
-            raise MT5ConnectionError(f"symbol_info_tick({symbol}) returned None")
+            raise MT5OrderRefused(f"no price for {symbol} - order not sent")
         price = tick.ask if direction == Direction.LONG else tick.bid
 
         request = {
@@ -391,7 +443,8 @@ class MT5BrokerAdapter(BrokerAdapter):
         }
         result = mt5.order_send(request)
         if result is None or result.retcode != mt5.TRADE_RETCODE_DONE:
-            raise MT5ConnectionError(_trade_error("order", result))
+            unknown = result is None or result.retcode in _MAY_HAVE_FILLED
+            raise (MT5ConnectionError if unknown else MT5OrderRefused)(_trade_error("order", result))
 
         return Position(
             id=str(result.order),
@@ -475,6 +528,8 @@ class MT5BrokerAdapter(BrokerAdapter):
         direction = Direction.LONG if existing.type == mt5.ORDER_TYPE_BUY else Direction.SHORT
         close_direction = Direction.SHORT if direction == Direction.LONG else Direction.LONG
         tick = mt5.symbol_info_tick(existing.symbol)
+        if tick is None:
+            raise MT5ConnectionError(f"symbol_info_tick({existing.symbol}) returned None - cannot price the close")
         price = tick.bid if direction == Direction.LONG else tick.ask
 
         request = {

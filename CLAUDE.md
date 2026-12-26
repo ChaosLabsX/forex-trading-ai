@@ -16,31 +16,25 @@ refusal is the product.
 
 ## Current status (read before assuming anything)
 
-- **Engine: live 24/7** on the VPS (`162.220.166.12`) via Task Scheduler +
+- **Engine: live 24/7** on the VPS (address in `private/access-notes.md`) via Task Scheduler +
   auto-login. Survives reboots unattended (verified).
 - **2 strategies** run in the demo lab across 16 instruments: `ema_trend_v1`
   and `london_breakout_v1`. Six more are retired and no longer loaded, but still
   registered, so they can be backtested.
-- **No demonstrated edge. Nothing is READY.** ~44,000 simulated trades across
-  6 mechanisms and up to 12.7 years of history. The latest two failed their
-  pre-registered tests and are registered for backtests only: slow
-  trend-following on daily bars (`trend_daily_v1`, 28 markets, 2026-11-13), and
-  `range_fade_v1` moved to six commission-free stock indices
-  (`range_fade_index_v1`, 2026-11-17) - whose gross edge, +0.048R, replicated
-  and is still smaller than the ~0.07R toll. The same signal on gold alone,
-  where the toll is half that (`range_fade_gold_v1`, 2026-11-19), also failed:
-  its gross was +0.010R, and -0.031R in the years no run had touched. Closest
-  yet: `gotobi_usdjpy_v1` (Japanese payment-day dollar buying, 2026-11-19),
-  net +0.025R over 974 trades with a CI above zero - but all of it from
-  2010-2018, -0.004R since, so it fails the stability criterion. Nor does
-  learning rescue the live strategy. A model refitted each year on
-  `london_breakout_v1`'s own past trades (`scripts/learned_filter.py`,
-  2026-12-08) lifted it ~0.06R a trade out of sample over 2015-2026. That only
-  reached break-even: +0.014R, CI [-0.041, +0.069], a fail. See
+- **No demonstrated edge. Nothing is READY.** ~45,000 simulated trades across
+  6 mechanisms and up to 16 years of history, and since the backtest was
+  repaired on 2026-12-26, no signal re-tested on it predicts price even BEFORE
+  costs. The mean-reversion signal this file used to call real (+0.041R on FX,
+  +0.048R on indices) was a backtest fault: repaired, it is -0.005R and
+  -0.002R. `london_breakout_v1`, the live one, is -0.081R over 6,467 trades, CI
+  [-0.109, -0.054]. The one effect that was real, `gotobi_usdjpy_v1` (Japanese
+  payment-day dollar buying), has been gone since 2018. Trading ahead of
+  month-end rebalancing, the best-evidenced idea a 2026-12-26 literature search
+  turned up, made nothing here after its paper's data ended. See
   [`docs/research-log.md`](docs/research-log.md) - **read it before proposing a
   strategy.**
 - **LIVE TRADING IS ON, for exactly one strategy.** Since 2026-09-05 the live
-  account (`icmarkets-live`, IC Markets, MT5 #8050468) is funded with **$200**
+  account (`icmarkets-live`, IC Markets) is funded with **$200**
   and all four guards are deliberately open for **`london_breakout_v1` only**:
   `LIVE_TRADING_ENABLED=true` in `.env.live`, `accounts.enabled=true`,
   `strategy_accounts.enabled=true`, and `live_override=true` standing in for the
@@ -51,17 +45,33 @@ refusal is the product.
   no trade is refused for margin unless the broker itself would refuse it. Every
   other strategy is `enabled=false` on live. See
   [`docs/going-live.md`](docs/going-live.md).
-- **That is a deliberate bet on a strategy that has not proven an edge**, taken
-  with the user's eyes open - and the evidence has since turned against it. Its
-  first backtest on the right hours, traded exactly as the engine trades it,
-  LOSES: -0.074R over 1,302 trades, CI [-0.135, -0.013], entirely below zero,
-  and both pre-registered filters fail (2026-11-04, research log). As of
-  2026-11-13 demo (-0.011R over 91, CI [-0.25, +0.24], now `not_ready`) and live
-  (-0.132R over 35, -$5.50, equity ~$223) agree with it in sign. Whether live keeps trading it is the owner's decision -
-  ask, never toggle it unasked. The $200 is sized as tuition, not as an
-  investment - do not let anything in here imply the edge is settled.
+- **That is a bet on a strategy the evidence says loses.** Backtest -0.081R over
+  16 years, both halves negative; live -0.095R over 74 trades, -$66.00 by
+  2026-12-23 (-$62.54 of it since the 2026-11-19 risk increase); demo +0.034R
+  over 148, CI [-0.164, +0.240]. Live and its demo twins agree to 0.011R a
+  trade, so live teaches nothing the demo does not. Whether live keeps trading
+  it is the owner's decision - ask, never toggle it unasked. The $200 is sized
+  as tuition, not as an investment - do not let anything in here imply the edge
+  is settled.
+- **Loss limits and control fixes from the 2026-12-24 audit are in the code
+  since 2026-12-26** - they take effect on the VPS once it has pulled and both
+  engines have restarted. On live: the 3% daily cap is now a budget checked
+  *before* a trade is sized (lost today + open risk + this trade), so no trade
+  risks more than 3% whatever `symbol_risk_pct` says; trades are sized on the
+  smaller of balance and equity, not on broker credit; a $200 total loss budget
+  (`LIVE_LOSS_BUDGET_USD`); a pause that survives restarts; close-all that
+  retries and pauses; failed MT5 reads that stop the pass instead of reading as
+  "flat"; an order that fails is looked for in case it filled. On both: a
+  signal older than 5 minutes, or stamped by a wrong clock, is not traded, and
+  the news blackout is measured from the entry (it was an hour early). See "The rails added
+  after the 2026-12-24 audit" in [`docs/safety-rails.md`](docs/safety-rails.md).
+  **The per-pair risk row itself was NOT changed** - that is still the owner's.
+- **Backtest figures dated before 2026-12-26 are too good** - by 0.038R a trade
+  on `london_breakout_v1`, measured. The walk skipped the bar each trade was
+  entered on. Do not quote them.
 - **The demo lab keeps running regardless**, and remains the only thing that
-  produces a READY verdict. Retired: `donchian_breakout_v1`,
+  produces a READY verdict - which since 2026-12-26 also needs a passed
+  backtest screen in `config/screens.yaml`. Nothing has passed one. Retired: `donchian_breakout_v1`,
   `donchian_trending_v1` (2026-08-30), `range_fade_v1`, `range_fade_h4_v1` and
   `london_breakout_crosses_v1` (2026-09-16), `london_breakout_wide_v1`
   (2026-11-03) - reasons in the research log.
@@ -103,15 +113,20 @@ dashboard toggles and evaluator verdicts land on a live engine with no redeploy.
 | [`docs/dashboard.md`](docs/dashboard.md) | the React dashboard - structure, auth, how to add a view |
 | [`infra/vps-setup.md`](infra/vps-setup.md) | VPS setup, both engines, how to restart either |
 | [`APP-CREATION-PLANNING.md`](APP-CREATION-PLANNING.md) | the original phased roadmap and the reasoning behind early decisions |
+| `private/audit-2026-12-24-raw-findings.md` | the unedited findings of the 2026-12-24 audit - 72 of them, each with file, line, fix and test. Most are NOT fixed yet; read before starting on any of them. On the owner's machine only: it lists unfixed weaknesses and this repo is public |
 
 ## Conventions specific to this repo
 
 - **Every plugin class takes exactly one constructor argument: `settings: Settings`.** Anything else arrives as a method parameter (`ExecutionEngine.execute(order, broker)`, `RiskEngine.validate_signal(..., broker, risk_pct)`) - broker facts are the broker's, not config's.
+- **This repository is PUBLIC.** No addresses, logins, account numbers or lists of unfixed weaknesses in anything committed - those go in `private/` (gitignored).
 - **Secrets live in `.env` (root), `.env.live` (the live engine's delta) and `dashboard/.env`** - all gitignored. `config/plugins.yaml` is not secret and is committed.
 - **Migrations in `supabase/migrations/` are numbered and additive - never edit an applied one.** Applied by hand via the Supabase SQL editor (no Management API token is available locally, and no `supabase` CLI is in use).
 - **RLS is the dashboard's real security boundary, not the anon key.** Grants are needed for *every* role that queries a table - a real 403 bug came from granting `anon` only. Everything requires sign-in since migration `0008`.
 - **The engine runs via Task Scheduler on the VPS, never a Windows service/NSSM.** MT5's bridge needs an interactive desktop session; Session-0 can't provide one.
 - **Logs are per-account** (`logs/engine-<ACCOUNT_KEY>.log`). Two engines sharing a `RotatingFileHandler` corrupt it.
+- **Per-account engine state lives beside the logs and is never committed**: `logs/clock-<account>.json` (the broker's measured offset) and `logs/pause-<account>.json` (whether the engine is paused). A test must never write the pause file of a real account key - a bare `EngineLoop.__new__` loop has no pause file for exactly that reason.
+- **`None` from an MT5 read is a failure, not an empty answer.** `positions_get()` and `history_deals_get()` return `None` on an IPC stall; treat it as "nothing there" and the engine believes it is flat. Use `_fail_unless_empty` (`mt5_broker.py`).
+- **Screen results live in `config/screens.yaml`**, and READY needs `status: passed` there. Set it only after a pre-registered backtest has passed its own criteria.
 - **Indicators (`engine/indicators.py`) are hand-rolled** - EMA/ATR/ADX, dependency-free on purpose.
 - **Long history is read with `get_history`, never `get_candles`.** The broker's server switches UTC+3/UTC+2 with US daylight saving; `get_candles` applies today's offset to every bar, which is right for the engine's recent windows and an hour wrong across a switch. Backtests, autopsies and anything spanning weeks must use `get_history` (per-bar offsets, verified against the measured clock). Found 2026-11-03, after every london-breakout backtest had run part of each year an hour off.
 - **`StrategyPlugin.evaluate()` returns `StrategyEvaluation(signal, reason)`** - every evaluation is logged with why, fired or not.
@@ -126,6 +141,8 @@ dashboard toggles and evaluator verdicts land on a live engine with no redeploy.
 4. **`TEST_MODE` is not a safety guard.** It selects sizing style (`true` = the broker's minimum volume for that symbol, for the lab; `false` = real risk-based sizing). On a live account `TEST_MODE=true` is the *dangerous* setting.
 5. **Screen with `scripts/backtest.py` before the lab.** Minutes vs months.
 6. **Verify by exercising the real code path.** This repo has a history of green checks on broken things: `py_compile` passed on a *deleted* file; a backtest hardcoded to the wrong timeframes reported "no trades" instead of failing. Run the thing.
+7. **Run `python scripts/run_tests.py` before every deploy.** Nothing else re-checks the rails. One test had been failing on its own for a week before anyone ran it (a fixed date that aged past a threshold).
+8. **Never choose pairs, hours or sizes from a handful of live results.** The 2026-11-19 per-pair risk was set on 2-5 trades a pair and cost $51 on its next 12 trades; noise alone makes about half of all pairs look like winners on samples that small.
 
 ## Running things locally
 
@@ -134,14 +151,18 @@ dashboard toggles and evaluator verdicts land on a live engine with no redeploy.
 pip install -e .
 cp .env.example .env
 python scripts/smoke_test_registry.py     # no external calls - proves the registry wires up
+python scripts/run_tests.py               # every scripts/test_*.py - no broker, database or network
+python scripts/backup_tables.py           # read-only copy of trades/signals/reviews to backups/ (gitignored)
 python scripts/run_engine.py              # the real loop (needs MT5 open + logged in)
 python scripts/backtest.py <strategy_key> # screen a strategy against real history
 python scripts/backtest.py <key> XAUUSD   # one symbol + its own half-split
+python scripts/backtest.py <key> --bars 99999  # all the history the terminal has, not the last ~3 years
 python scripts/list_symbols.py            # broker symbol groups and their cost-in-R
 python scripts/diagnose_costs.py          # every input to the cost model
 
 # dashboard (from dashboard/)
 npm install && cp .env.example .env && npm run dev
+npm test                                  # the risk and evidence arithmetic
 ```
 
 ## The two engines

@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { supabase } from "./supabase";
+import { BACKTESTS } from "./backtests";
 import { usePolling } from "./usePolling";
 import type { Account, Readiness, Strategy, StrategyAccount, StrategyEvaluation, Trade } from "../types";
 
@@ -25,8 +26,8 @@ export const READINESS = {
 
 export type Gate = { key: string; label: string; met: boolean };
 
-/** The four quality gates a strategy must clear to be READY, in the same order
- * engine/evaluator.py classify() applies them. The trade-count minimum is shown
+/** The quality gates a strategy must clear to be READY, in the same order
+ * engine/evaluator.py applies them. The trade-count minimum is shown
  * separately (as a progress bar) because it is the one that actually moves;
  * these are the pass/fail checks. A null field reads as "not met yet" rather
  * than a false pass - an unproven strategy must never look proven. */
@@ -50,6 +51,8 @@ export function readinessGates(e: StrategyEvaluation | null): Gate[] {
       label: `Drawdown ≤ ${READINESS.maxDrawdownR}R`,
       met: dd !== null && dd <= READINESS.maxDrawdownR,
     },
+    // Since 2026-12-26 READY also needs a passed backtest (config/screens.yaml).
+    { key: "screen", label: "Backtest passed", met: e !== null && BACKTESTS[e.strategy_name]?.passed === true },
   ];
 }
 
@@ -68,12 +71,12 @@ export type ReadinessScore = {
 
 /** How far along the READY ladder a strategy stands, as one number.
  *
- * Each of the five gates in `readinessGates` is worth an equal share (20%). The
+ * Each gate in `readinessGates` is worth an equal share. The
  * SAMPLE gate earns partial credit for partial progress, because accumulating
- * trades is genuinely incremental. The four QUALITY gates pay nothing until met:
+ * trades is genuinely incremental. The QUALITY gates pay nothing until met:
  * a profit factor of 1.1 has not half-passed a 1.2 bar, and rendering it as
  * "half a gate" would read as "nearly there" for a strategy that may never
- * arrive. The whole point of this lab is that those four are decided on merit,
+ * arrive. The whole point of this lab is that those are decided on merit,
  * not on waiting (see docs/strategy-lab.md).
  *
  * So this is a snapshot of gates cleared RIGHT NOW, not a loading bar. It moves
@@ -81,7 +84,7 @@ export type ReadinessScore = {
  * working, and the UI says so rather than hiding it.
  *
  * 100% is reserved for "every gate met". Without that floor, 98 trades with all
- * four quality gates passed rounds to 100% while the verdict still reads NOT
+ * quality gates passed rounds to 100% while the verdict still reads NOT
  * READY - a number contradicting the badge next to it. */
 export function readinessScore(e: StrategyEvaluation | null): ReadinessScore {
   const gates = readinessGates(e);
@@ -120,7 +123,7 @@ const ETA_WINDOW_DAYS = 7;
  * window (a stalled strategy gets no ETA - extrapolating stale data would
  * promise a verdict that isn't coming).
  *
- * This is an ETA to the SAMPLE gate only, deliberately. The other four gates
+ * This is an ETA to the SAMPLE gate only, deliberately. The other gates
  * are quality tests the strategy passes or fails on its merits - projecting
  * "READY in N days" would imply the verdict is a matter of waiting, which is
  * exactly the misread this dashboard exists to prevent. */
@@ -200,6 +203,12 @@ export function useStrategyLab() {
         .order("closed_at", { ascending: false })
         .limit(1000),
     ]);
+    // A failed read keeps the last good state: empty lists here would state
+    // outright that no strategy can trade live.
+    if ([acc, strat, link, evals, trades].some((r) => r.error)) {
+      setLoading(false);
+      return;
+    }
     setAccounts(acc.data ?? []);
     setStrategies(strat.data ?? []);
     setLinks(link.data ?? []);

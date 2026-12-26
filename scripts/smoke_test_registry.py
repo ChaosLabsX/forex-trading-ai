@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from engine.config import Settings
 from engine.core.models import NotificationEvent
+from engine.plugins.notifications.console_notifier import ConsoleNotifier
 from engine.registry import build_engine
 
 
@@ -20,7 +21,9 @@ def main() -> None:
     engine = build_engine(settings=Settings(test_mode=True))
 
     assert engine.notifications, "expected at least the console notifier from config/plugins.yaml"
-    for notifier in engine.notifications:
+    # The console one only. This loop was written before Telegram was configured
+    # and then quietly sent a real message to the owner's phone on every run.
+    for notifier in (n for n in engine.notifications if isinstance(n, ConsoleNotifier)):
         notifier.notify(
             NotificationEvent(
                 event_type="smoke_test",

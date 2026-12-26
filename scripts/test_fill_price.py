@@ -124,7 +124,7 @@ def main() -> int:
 
     print("\na refused order is still an error")
     passed.append(check("retcode 10016 raises", type(place(result_price=0.0, retcode=10016)).__name__,
-                        MT5ConnectionError.__name__))
+                        "MT5OrderRefused"))  # an MT5ConnectionError that means a definite no
 
     print("\nrisk_amount from the position the engine now records")
     loop = object.__new__(EngineLoop)

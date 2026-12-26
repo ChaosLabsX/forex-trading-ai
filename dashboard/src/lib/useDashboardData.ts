@@ -40,6 +40,7 @@ export function useDashboardData() {
   const [signals, setSignals] = useState<Signal[]>([]);
   const [loading, setLoading] = useState(true);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     const [acc, beats, open, closed, sigs] = await Promise.all([
@@ -68,6 +69,16 @@ export function useDashboardData() {
         .order("created_at", { ascending: false })
         .limit(30),
     ]);
+    // supabase-js returns {data: null, error} rather than throwing, so a failed
+    // read used to render as an account with nothing open and nothing armed.
+    // Keep what was last known and say that it is old.
+    const failed = [acc, beats, open, closed, sigs].find((r) => r.error);
+    if (failed?.error) {
+      setFailure(failed.error.message || "no answer from the database");
+      setLoading(false);
+      return;
+    }
+    setFailure(null);
     const accountRows = acc.data ?? [];
     setAccounts(accountRows);
     setHealth(accountRows.map((a) => healthFor(a, beats.data ?? [])));
@@ -80,5 +91,5 @@ export function useDashboardData() {
 
   usePolling(refresh, POLL_MS);
 
-  return { accounts, health, openTrades, closedTrades, signals, loading, updatedAt, refresh };
+  return { accounts, health, openTrades, closedTrades, signals, loading, updatedAt, failure, refresh };
 }

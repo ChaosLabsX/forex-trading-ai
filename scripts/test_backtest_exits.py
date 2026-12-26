@@ -160,6 +160,77 @@ def main() -> int:
                         (line("H1: 07:00 bar only").rstrip().endswith("PASS"),
                          line("(every trade").rstrip().endswith(("PASS", "fail"))), (True, False)))
 
+    print("\nthe spread it charges is the usual one, not this second's")
+    import types
+    import numpy as np
+    import backtest as bt
+    from engine.plugins.brokers.mt5_time import ny_close_offset_seconds
+    asked = []
+
+    def ticks(symbol, start, end, flags):
+        """Server-stamped ticks: 1 point wide on ordinary days, 70 on Christmas Eve, none on Christmas Day."""
+        utc = start - timedelta(seconds=ny_close_offset_seconds(start))
+        asked.append((utc.month, utc.day, utc.hour))
+        if (utc.month, utc.day) == (12, 25):
+            return np.zeros(0, dtype=[("bid", float), ("ask", float)])
+        thin, points = (utc.month, utc.day) == (12, 24), 70 if (utc.month, utc.day) == (12, 24) else 1
+        out = np.zeros(50 if thin else 1000, dtype=[("bid", float), ("ask", float)])
+        out["bid"], out["ask"] = 1.1, 1.1 + points * 1e-5
+        return out
+
+    real = bt.mt5
+    bt.mt5 = types.SimpleNamespace(copy_ticks_range=ticks, COPY_TICKS_INFO=1)
+    try:
+        got = bt.typical_spread("EURUSD", 1e-5, now=datetime(2026, 12, 26, 4, 10, tzinfo=timezone.utc))
+        passed.append(check("run on the Saturday after Christmas: 1.0 point over 15 ordinary hours, not the 70 on screen",
+                            (round(got[0], 6), got[1]), (1.0, 15)))
+        passed.append(check("the holidays and the weekend are skipped; it went back to the 17th",
+                            (min(asked), {h for *_, h in asked}), ((12, 17, 8), {8, 10, 14})))
+        bt.mt5.copy_ticks_range = lambda *a: None
+        passed.append(check("no ticks at all: says it does not know", bt.typical_spread("EURUSD", 1e-5), None))
+    finally:
+        bt.mt5 = real
+
+    print("\nwith the market shut, the bars themselves prove the broker's clock - or stop the run")
+
+    def week_bars(offset_hours):
+        """Hourly bars of three years of FX weeks, stamped by a server whose offset is offset_hours(utc)."""
+        stamps, sunday = [], datetime(2023, 1, 8, tzinfo=timezone.utc)
+        while sunday.year < 2026:
+            opens = sunday + timedelta(hours=21 if bt.new_york_is_dst(sunday + timedelta(hours=12)) else 22)
+            for h in range(120):
+                utc = opens + timedelta(hours=h)
+                stamps.append(int((utc + timedelta(hours=offset_hours(utc))).timestamp()))
+            sunday += timedelta(days=7)
+        return stamps
+
+    ny_server = week_bars(lambda utc: 3 if bt.new_york_is_dst(utc) else 2)
+    eu_server = week_bars(lambda utc: 3 if bt.europe_is_dst(utc) else 2)
+    on_time, weeks, telling_ok, telling = bt.weeks_on_ny_close(ny_server)
+    passed.append(check("a server on the New York close: every week opens Monday 00:00",
+                        (on_time == weeks > 150, telling_ok == telling >= 9), (True, True)))
+    on_time, weeks, telling_ok, telling = bt.weeks_on_ny_close(eu_server)
+    passed.append(check("a server on European time looks right most of the year, and is wrong in exactly the telling weeks",
+                        (on_time > 0.9 * weeks, telling_ok, telling >= 9), (True, 0, True)))
+
+    def closed_market():
+        raise bt.ServerTimeUnavailable("EURUSD is not ticking")
+
+    def verdict(stamps):
+        md = types.SimpleNamespace(_offset=closed_market)
+        bt.mt5 = types.SimpleNamespace(TIMEFRAME_H1=1, copy_rates_from_pos=lambda *a: np.array(
+            [(t,) for t in stamps], dtype=[("time", "i8")]))
+        try:
+            bt.confirm_clock(md)
+            return md._offset() / 3600 in (2.0, 3.0)
+        except SystemExit as exc:
+            return str(exc)[:5]
+        finally:
+            bt.mt5 = real
+    passed.append(check("New York server, no live tick: runs", verdict(ny_server), True))
+    passed.append(check("European server, no live tick: stops", verdict(eu_server), "STOP:"))
+    passed.append(check("too little history to tell: stops", verdict(ny_server[:120 * 20]), "STOP:"))
+
     print(f"\n{sum(passed)}/{len(passed)} checks passed")
     return 0 if all(passed) else 1
 

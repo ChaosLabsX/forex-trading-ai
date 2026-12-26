@@ -51,7 +51,7 @@ import statistics
 import sys
 from bisect import bisect_right
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import MetaTrader5 as mt5
@@ -62,7 +62,9 @@ from engine.config import Settings
 from engine.core.interfaces.strategy import StrategyContext, StrategyPlugin
 from engine.core.models import AccountState, Direction, Position, PositionStatus, Tick, Timeframe
 from engine.plugins.brokers.mt5_broker import MT5BrokerAdapter
-from engine.plugins.brokers.mt5_time import ny_close_offset_seconds
+from engine.plugins.brokers.mt5_time import (
+    ServerTimeUnavailable, follows_ny_close, new_york_is_dst, ny_close_offset_seconds,
+)
 from engine.plugins.execution.default_execution_engine import DefaultExecutionEngine
 from engine.plugins.market_data.mt5_market_data import MT5MarketDataProvider
 from engine.registry import PLUGIN_REGISTRY, load_plugin
@@ -83,6 +85,7 @@ TF_HOURS = {
     Timeframe.D1: 24.0,
 }
 ENTRY_HISTORY_BARS = 20_000  # ask big; the broker returns what it has
+HISTORY_OVERRIDE = 0  # set by --bars N: that many entry bars instead (99999 is the terminal's cap)
 # Give up on a trade that never resolves within ~8 trading days of H1 bars. The
 # engine has no such limit, so a strategy built to hold for weeks declares its
 # own (`backtest_max_hold_bars`) rather than have its winners cut off here.
@@ -225,6 +228,51 @@ def swap_in_r(costs: SymbolCosts, direction: Direction, entry_price: float,
     return nights * per_night / risk_price
 
 
+# The hours (UTC) and days a typical spread is measured over: the London open to
+# the end of the US morning, on the last few ordinary weekdays.
+SPREAD_HOURS_UTC = (8, 10, 14)
+SPREAD_DAYS = 5
+MIN_TICKS_AN_HOUR = 200  # fewer is a holiday or a closed market, not a price
+
+
+def typical_spread(symbol: str, point: float, now: datetime | None = None) -> tuple[float, int] | None:
+    """(median spread in points, hours measured) from real ticks, or None.
+
+    The cost model used to charge every trade of every year the ONE spread
+    quoted the second the run started. At 2026-12-26 04:10, a holiday
+    Saturday, that was 70 points on EURUSD against a usual 0 to 2 - which would
+    have added 0.7R to each trade and thrown out most of them as "stop inside
+    the spread". Ordinary weekdays, in the hours the strategies trade, is what
+    a trade actually pays - and the same whenever the run is made. Still one
+    figure for every year; real spreads were wider in the early 2010s."""
+    now = now or datetime.now(timezone.utc)
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    medians: list[float] = []
+    days_used = 0
+    for _ in range(25):  # look back at most five weeks for SPREAD_DAYS ordinary days
+        day -= timedelta(days=1)
+        if day.weekday() >= 5:
+            continue
+        found = []
+        for hour in SPREAD_HOURS_UTC:
+            # Ticks are stamped, and asked for, in the broker's server time.
+            start = day + timedelta(hours=hour, seconds=ny_close_offset_seconds(day + timedelta(hours=hour)))
+            ticks = mt5.copy_ticks_range(symbol, start, start + timedelta(hours=1), mt5.COPY_TICKS_INFO)
+            if ticks is None or len(ticks) < MIN_TICKS_AN_HOUR:
+                continue
+            spreads = sorted(a - b for a, b in zip(ticks["ask"], ticks["bid"]) if a > 0 and b > 0)
+            if spreads:
+                found.append(spreads[len(spreads) // 2] / point)
+        if len(found) == len(SPREAD_HOURS_UTC):
+            medians += found
+            days_used += 1
+        if days_used == SPREAD_DAYS:
+            break
+    if not medians:
+        return None
+    return statistics.median(medians), len(medians)
+
+
 def resolve_costs(symbol: str) -> SymbolCosts:
     info = mt5.symbol_info(symbol)
     if info is None:
@@ -234,7 +282,14 @@ def resolve_costs(symbol: str) -> SymbolCosts:
         # Dynamic fields are only trustworthy once the symbol is in Market Watch.
         mt5.symbol_select(symbol, True)
         info = mt5.symbol_info(symbol) or info
-    spread_price = info.spread * info.point  # info.spread is a point count (snapshot)
+    measured = typical_spread(symbol, info.point)
+    if measured is None:
+        print(f"  WARNING: no recent ticks for {symbol} - charging the live spread, {info.spread} points")
+        spread_points = float(info.spread)
+    else:
+        spread_points = measured[0]
+        print(f"  ({symbol}: spread {spread_points:.1f} points, median over {measured[1]} ordinary trading hours)")
+    spread_price = spread_points * info.point
     tick_size = info.trade_tick_size or info.point
     value_per_price = (info.trade_tick_value / tick_size) if tick_size else 0.0
     swap_currency = {SWAP_BASE_CURRENCY: info.currency_base, SWAP_MARGIN_CURRENCY: info.currency_margin}
@@ -478,7 +533,7 @@ def run_backtest_for_symbol(
     # get_history, not get_candles: years of bars cross many daylight-saving
     # switches, and one offset for all of them put london_breakout's session an
     # hour off for two thirds of every year (found 2026-11-03).
-    history = getattr(strategy, "backtest_history_bars", ENTRY_HISTORY_BARS)
+    history = HISTORY_OVERRIDE or getattr(strategy, "backtest_history_bars", ENTRY_HISTORY_BARS)
     entry_all = md.get_history(symbol, entry_tf, history)[:-1]  # drop forming bar
     if len(entry_all) <= entry_window + 2:
         return []
@@ -504,7 +559,6 @@ def run_backtest_for_symbol(
     max_hold = getattr(strategy, "backtest_max_hold_bars", MAX_HOLD_BARS)
 
     outcomes: list[TradeOutcome] = []
-    last_signal_index = -(10**9)
     floor = min_tradeable_stop(costs)
     untradeable = 0
     # ONE POSITION PER SYMBOL, as the engine trades it. Every strategy declines
@@ -543,10 +597,6 @@ def run_backtest_for_symbol(
         evaluation = strategy.evaluate(context)
         if evaluation.signal is None:
             continue
-        if i - last_signal_index < 2:
-            continue  # same closed bar re-triggering via a shifted window edge case
-        last_signal_index = i
-
         signal = evaluation.signal
         # Realistic fill: enter at the NEXT bar's open, not the price that just
         # triggered the signal. Re-derive risk from the actual fill so R is
@@ -560,17 +610,34 @@ def run_backtest_for_symbol(
             untradeable += 1
             continue
 
-        future = entry_all[i + 2 :]
+        # WALK THE ENTRY BAR. The fill is bar i+1's OPEN, so everything that
+        # bar did - its high, its low - happened with the trade already on.
+        # Until 2026-12-26 the walk began at bar i+2: the trade's whole first
+        # hour was exempt from its stop, its target and the move to entry. A
+        # stop pierced in that hour and recovered from was never booked (an
+        # optimistic error); a target touched and lost was never booked either
+        # (a pessimistic one). Stops sit nearer than targets, so the net was
+        # optimistic - by simulation +0.01R to +0.05R a trade on a 1-ATR stop,
+        # most on a strategy that enters into the most volatile hour of its day
+        # (london_breakout_v1), and as large as any gross edge this log has
+        # measured. The log recorded it as "a stop touched inside it is seen
+        # one bar late"; it was not late, it was missed. Every result printed
+        # before this date carries that error. See docs/research-log.md.
+        #
+        # The hold limit is counted in bars AFTER the entry bar, which is how
+        # every strategy declares it (gotobi_usdjpy_v1: 6 bars to the 01:00 UTC
+        # mark-out), so with the entry bar now walked it is one more.
+        future = entry_all[i + 1 :]
         managed = simulate_trade(
-            signal.direction, entry_fill, signal.stop_loss, signal.take_profit, future, manager, max_hold
+            signal.direction, entry_fill, signal.stop_loss, signal.take_profit, future, manager, max_hold + 1
         )
         fixed = simulate_trade(
-            signal.direction, entry_fill, signal.stop_loss, signal.take_profit, future, None, max_hold
+            signal.direction, entry_fill, signal.stop_loss, signal.take_profit, future, None, max_hold + 1
         )
         entry_bar = entry_all[i + 1]
         open_position = Position("bt-open", symbol, signal.direction, 0.0, entry_fill, signal.stop_loss,
                                  signal.take_profit, PositionStatus.OPEN, entry_bar.time)
-        open_until = i + 1 + managed.bars_held  # the bar the managed trade ends on
+        open_until = i + managed.bars_held  # the bar the managed trade ends on (bars_held counts the entry bar)
 
         def financing(sim: SimResult) -> float:
             exit_bar = future[sim.bars_held - 1] if sim.bars_held else entry_bar
@@ -761,10 +828,77 @@ def preregistered_checks(outcomes: list[TradeOutcome]) -> None:
     print()
 
 
+def europe_is_dst(utc: datetime) -> bool:
+    def last_sunday(month: int) -> datetime:
+        end = datetime(utc.year, month, 31, 1, tzinfo=timezone.utc)
+        return end - timedelta(days=(end.weekday() + 1) % 7)
+    return last_sunday(3) <= utc < last_sunday(10)
+
+
+def weeks_on_ny_close(epochs) -> tuple[int, int, int, int]:
+    """Of the trading weeks in these server-stamped bar times: (open Monday
+    00:00, all, open Monday 00:00 while US and European clocks disagree, all
+    of those)."""
+    on_time = weeks = telling_on_time = telling = 0
+    for before, first in zip(epochs, epochs[1:]):
+        if first - before <= 24 * 3600:
+            continue  # not a weekend
+        opened = datetime.fromtimestamp(int(first), timezone.utc)  # reads as the server's clock
+        if opened.weekday() not in (6, 0):
+            continue  # a holiday, not the start of a week
+        ok = opened.weekday() == 0 and opened.hour == 0  # an hour early is Sunday 23:00
+        weeks += 1
+        on_time += ok
+        if new_york_is_dst(opened) != europe_is_dst(opened):
+            telling += 1
+            telling_on_time += ok
+    return on_time, weeks, telling_on_time, telling
+
+
+def confirm_clock(md) -> str:
+    """Prove that the broker's clock follows the New York close, and say how.
+
+    That rule gives every historical bar its hours (get_history), so a session
+    strategy is only tested on the right ones if it holds; the run stops if it
+    does not. A live tick settles it in a second. At a weekend or a holiday
+    there is none, so the bars have to: the FX week opens on Sunday at 17:00 in
+    New York, which on a server that follows that close is ALWAYS Monday 00:00
+    - including the few weeks a year when US and European clocks disagree, and
+    where a server on European time would open an hour off."""
+    now = datetime.now(timezone.utc)
+    rule = ny_close_offset_seconds(now)
+    try:
+        measured = md._offset()
+    except ServerTimeUnavailable:
+        rates = mt5.copy_rates_from_pos("EURUSD", mt5.TIMEFRAME_H1, 0, 99_999)
+        on_time, weeks, telling_on_time, telling = weeks_on_ny_close([] if rates is None else rates["time"].tolist())
+        if weeks < 100 or telling < 5 or on_time < 0.95 * weeks or telling_on_time < 0.95 * telling:
+            raise SystemExit(
+                f"STOP: no live tick, and the bars do not prove the broker's clock: {on_time} of {weeks} weeks open "
+                f"Monday 00:00 ({telling_on_time} of {telling} when US and European clocks disagree). Historical "
+                f"bars cannot be given their correct hours - run it when the market is open.")
+        md._offset = lambda: float(rule)  # what the proven rule gives for now
+        return (f"Broker clock: market closed, so checked on the bars - {on_time} of {weeks} EURUSD weeks open Monday "
+                f"00:00 server time, {telling_on_time} of the {telling} in which US and European clocks disagree. "
+                f"New-York-close convention confirmed.\n")
+    if not follows_ny_close(measured, now):
+        raise SystemExit(
+            f"STOP: the broker's UTC offset is {measured / 3600:+.2f}h now, but the New-York-close rule says "
+            f"{rule / 3600:+.2f}h. Historical bars cannot be given their correct hours, and session strategies "
+            f"would be tested an hour off.")
+    return (f"Broker clock: UTC{measured / 3600:+.0f}h now, New-York-close convention confirmed - "
+            f"every historical bar gets the offset in force when it formed.\n")
+
+
 def main() -> None:
+    global HISTORY_OVERRIDE
+    if "--bars" in sys.argv:
+        i = sys.argv.index("--bars")
+        HISTORY_OVERRIDE = int(sys.argv[i + 1])
+        del sys.argv[i : i + 2]
     keys = sorted(PLUGIN_REGISTRY["strategy"])
     if len(sys.argv) < 2:
-        print("usage: python scripts/backtest.py <strategy_key> [symbol]")
+        print("usage: python scripts/backtest.py <strategy_key> [symbol] [--bars N]")
         print(f"registered strategies: {', '.join(keys)}")
         print("\nPassing a symbol restricts the run to it AND gives you its own")
         print("first-half/second-half split - which is how you interrogate a")
@@ -788,34 +922,7 @@ def main() -> None:
     broker.connect()  # blank MT5_LOGIN -> read-only attach, no session bump
     md = MT5MarketDataProvider(settings)
 
-    # History is stamped per bar by the New-York-close rule (get_history), which
-    # is only valid if the broker's clock follows it. Checked once here so a
-    # mismatch stops the run with a reason, rather than skipping every symbol.
-    from datetime import datetime, timezone
-
-    from engine.plugins.brokers.mt5_time import follows_ny_close, ny_close_offset_seconds
-    measured = md._offset()
-    if not follows_ny_close(measured, datetime.now(timezone.utc)):
-        print(f"STOP: the broker's UTC offset is {measured / 3600:+.2f}h now, but the New-York-close rule says "
-              f"{ny_close_offset_seconds(datetime.now(timezone.utc)) / 3600:+.2f}h. Historical bars cannot be "
-              f"given their correct hours, and session strategies would be tested an hour off.")
-        raise SystemExit(2)
-    print(f"Broker clock: UTC{measured / 3600:+.0f}h now, New-York-close convention confirmed - "
-          f"every historical bar gets the offset in force when it formed.\n")
-
-    # resolve_costs() takes ONE live spread snapshot and applies it to years of
-    # trades. If the market is shut, bid==ask and that snapshot reads zero -
-    # which silently understates cost. Say so rather than quietly flattering the
-    # result.
-    probe = mt5.symbol_info_tick("EURUSD")
-    if probe is not None and probe.ask - probe.bid <= 0:
-        print(
-            "WARNING: EURUSD bid == ask - the market looks closed, so the spread\n"
-            "         snapshot reads ~zero and SPREAD cost is UNDERSTATED here.\n"
-            "         Commission still applies. Re-run during market hours for the\n"
-            "         full picture; a strategy that loses on commission alone is\n"
-            "         already answered.\n"
-        )
+    print(confirm_clock(md))
 
     symbols = strategy.instruments
     if only_symbol is not None:
@@ -899,7 +1006,7 @@ def main() -> None:
     summarize("  second half", all_outcomes[mid:])
 
     print("Caveats - read before trusting any number above:")
-    print("  - Costs use a live spread SNAPSHOT; real spreads widen at news/rollover.")
+    print("  - Costs use each symbol's typical recent spread for every year; real ones widen at news and were wider in the past.")
     print("  - Commission is an assumption (COMMISSION_PER_LOT_ROUNDTURN) - set it to your schedule.")
     print("  - Intrabar order is unknown; same-bar stop+target counts as a loss (conservative).")
     print("  - Stops are managed once per entry-timeframe bar, after its worst price; the engine checks every 5s.")

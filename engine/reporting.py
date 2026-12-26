@@ -92,19 +92,22 @@ def trade_untracked(position, strategy: str, account: str) -> str:
 
     Sent straight after the normal OPEN alert, because that alert has already
     told the user the trade is being handled and this is the correction. The
-    detail is deliberately precise about what still protects the position and
-    what does not: the broker's own SL/TP are set and will still fire, so this
-    is not "unprotected money" - but nothing on this side will record the
-    outcome, and reconciliation only ever looks at tickets it has a row for.
+    detail says what still protects the position - the broker's own SL/TP are
+    set and will fire - and that the engine keeps trying: until the row exists
+    a restart would forget whose position it is.
     """
     return _line(
         "⚠️",
         f"NOT RECORDED  ·  {position.symbol} {position.direction.value}",
         f"{strategy}  ·  {account}",
         f"ticket {position.id} is OPEN at the broker but could not be saved to the database.\n"
-        "Its SL/TP still apply. The engine will not record its result, and it will not "
-        "appear in the dashboard or the strategy's record - save or close it by hand.",
+        "Its SL/TP still apply. The engine tries again every minute and will say when it is saved.",
     )
+
+
+def trade_recorded(symbol: str, ticket: str, account: str) -> str:
+    """The follow-up to trade_untracked: the row was written on a later try."""
+    return _line("✅", f"RECORDED  ·  {symbol}", account, f"ticket {ticket} is saved now - nothing to do.")
 
 
 def trade_closed(symbol: str, direction, breakdown, strategy: str, account: str,
@@ -143,8 +146,9 @@ def trade_closed(symbol: str, direction, breakdown, strategy: str, account: str,
     )
 
 
-def execution_failed(signal, strategy: str, account: str, reason: str) -> str:
-    """An order the risk engine approved and the broker then refused.
+def execution_failed(signal, strategy: str, account: str, reason: str, certain: bool = True) -> str:
+    """An order the risk engine approved and the broker then refused - or, with
+    certain=False, one that may have filled for all anyone knows yet.
 
     The reason goes on the FACE of the alert. "order placement failed, see
     logs" is not a report, it is a homework assignment: it cost a multi-step
@@ -156,7 +160,7 @@ def execution_failed(signal, strategy: str, account: str, reason: str) -> str:
     reader can only tell those apart if the reason is here, so it is."""
     return _line(
         "⚠️",
-        f"ORDER REJECTED  ·  {signal.symbol} {signal.direction.value}",
+        f"ORDER {'REJECTED' if certain else 'UNCERTAIN'}  ·  {signal.symbol} {signal.direction.value}",
         f"{strategy}  ·  {account}",
         reason,
     )
@@ -184,6 +188,64 @@ def stop_protected(position, strategy: str, account: str) -> str:
 
 def engine_event(icon: str, headline: str, account: str, detail: str = "") -> str:
     return _line(icon, headline, account, detail)
+
+
+def gate_changed(account: str, changes: list[str]) -> str:
+    """The registries changed who may trade or how much, and the engine has
+    just started obeying it (engine/gating.py::diff_gates)."""
+    return _line("⚙️", "SETTINGS CHANGED", account, "\n".join(changes))
+
+
+def account_unreadable(account: str, passes: int) -> str:
+    """MT5 has refused the account/position read for several passes in a row.
+    The engine trades nothing it cannot see, so this is the message that says
+    why it has gone quiet."""
+    return _line(
+        "⚠️",
+        "ACCOUNT UNREADABLE",
+        account,
+        f"MT5 has not returned positions or deal history for {passes} passes in a row.\n"
+        "No new trades until it does. Open positions keep their broker-side SL/TP.",
+    )
+
+
+def position_unowned(position, account: str) -> str:
+    """A live position no trades row accounts for: opened by hand, or a fill
+    the engine never heard about."""
+    if position.stop_loss is None:
+        what = "It has NO STOP, so what it can lose is unknown: the engine opens nothing until it has one or is closed."
+    else:
+        what = "Yours? Then nothing to do: its risk counts against the daily budget, its result is not recorded."
+    return _line(
+        "👤",
+        f"NOT THE ENGINE'S  ·  {position.symbol} {position.direction.value}",
+        account,
+        f"ticket {position.id}, {position.lot_size} lot. {what}",
+    )
+
+
+def trade_unresolved(symbol: str, ticket: str, strategy: str, account: str) -> str:
+    """A position that has left the broker's list without a closing deal the
+    engine can read. Left OPEN in the record rather than closed with no result."""
+    return _line(
+        "⚠️",
+        f"CLOSE NOT CONFIRMED  ·  {symbol}",
+        f"{strategy}  ·  {account}",
+        f"ticket {ticket} is no longer among the open positions, but MT5 shows no closing deal for it.\n"
+        "It stays OPEN in the record and is re-checked every minute - look at it in MT5.",
+    )
+
+
+def emergency_closed(account: str, closed: int, failed: list, unlisted: list[str] | None = None) -> str:
+    """What emergency close-all actually did, and that the engine is paused.
+    `unlisted`: open on record, but MT5 neither lists nor shows them closed."""
+    detail = f"closed {closed} position(s). Engine is PAUSED - press Resume to trade again."
+    if failed:
+        names = ", ".join(f"{p.symbol} #{p.id}" for p in failed)
+        detail += f"\nNOT CLOSED: {names} - close them in MT5 now. Their SL/TP still apply."
+    if unlisted:
+        detail += f"\nNOT CONFIRMED: {', '.join(unlisted)} - MT5 does not list them. Look in MT5."
+    return _line("⚠️" if failed or unlisted else "🛑", "EMERGENCY CLOSE-ALL", account, detail)
 
 
 def _duration(seconds: float) -> str:

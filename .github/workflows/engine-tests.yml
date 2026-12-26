@@ -1,0 +1,39 @@
+# Every rail added after a live incident is only as good as the test that
+# notices when an edit breaks it - and until 2026-12-26 nothing ran the tests
+# but a person who remembered to. main is what the VPS pulls, so a red run here
+# means: do not pull.
+#
+# Windows, because the MetaTrader5 package installs nowhere else and
+# test_watchdog.py drives the real PowerShell 5.1 script. No secrets: no test
+# reaches a broker, a database or the network.
+name: Engine tests
+
+on:
+  push:
+    paths: ["engine/**", "scripts/**", "config/**", "infra/**", "pyproject.toml", ".github/workflows/engine-tests.yml"]
+  pull_request:
+    paths: ["engine/**", "scripts/**", "config/**", "infra/**", "pyproject.toml", ".github/workflows/engine-tests.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    # Placeholders, not secrets: the notifier and the reviewer refuse to be built
+    # without a value, and nothing here calls either.
+    env:
+      TELEGRAM_BOT_TOKEN: placeholder
+      TELEGRAM_CHAT_ID: "0"
+      ANTHROPIC_API_KEY: placeholder
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install -e .
+      - run: python scripts/smoke_test_registry.py
+      - run: python scripts/run_tests.py

@@ -166,9 +166,17 @@ def main() -> int:
     print("\nthe engine's close: the autopsy rides along, and never blocks it")
     row = {"mt5_ticket": "4636539529", "strategy_name": "london_breakout_v1", "symbol": "EURGBP",
            "direction": "SHORT", "entry_price": 0.85646, "initial_stop_loss": 0.85694, "stop_loss": 0.85694,
-           "opened_at": (T0).isoformat()}
-    exit_pnl = ClosedTradePnl(-3.55, -0.36, 0.0, exit_price=0.85694, exit_how="sl", exit_time=T0 + timedelta(minutes=2))
-    path = minute_bars([(0.85620, 0.85650), (0.85636, 0.85690), (0.85690, 0.85710)])  # stop hit in the 3rd minute
+           "opened_at": None}
+    # A trade that closed half an hour ago, as the engine meets it. This block
+    # used the fixed T0 and so began failing on its own about 70 days later:
+    # the engine asks for bars from the open until NOW, and for a trade that
+    # old it asks for 5-minute bars, which the 1-minute fixture is not.
+    recent = datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(minutes=30)
+    row["opened_at"] = recent.isoformat()
+    exit_pnl = ClosedTradePnl(-3.55, -0.36, 0.0, exit_price=0.85694, exit_how="sl",
+                              exit_time=recent + timedelta(minutes=2))
+    path = minute_bars([(0.85620, 0.85650), (0.85636, 0.85690), (0.85690, 0.85710)],
+                       start=recent)  # stop hit in the 3rd minute
     messages = []
     def engine_for(md):
         notifier = types.SimpleNamespace(notify=lambda event: messages.append(event.message))

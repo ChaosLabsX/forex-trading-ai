@@ -64,7 +64,7 @@ class DonchianBreakoutStrategy(StrategyPlugin):
                 None, f"outside the traded session (bar hour {as_of.hour:02d}:00 UTC)"
             )
 
-        blackout = news_blackout(context, as_of)
+        blackout = news_blackout(context, latest)
         if blackout:
             return StrategyEvaluation(None, blackout)
 

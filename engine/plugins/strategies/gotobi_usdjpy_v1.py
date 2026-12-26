@@ -92,7 +92,7 @@ class GotobiUSDJPYStrategy(StrategyPlugin):
         if not is_gotobi(fix_day):
             return StrategyEvaluation(None, f"{fix_day:%a %d %b} is not a gotobi day in Tokyo")
 
-        blackout = news_blackout(context, as_of)
+        blackout = news_blackout(context, latest)
         if blackout:
             return StrategyEvaluation(None, blackout)
 

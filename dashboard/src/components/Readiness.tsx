@@ -2,20 +2,19 @@ import type { StrategyEvaluation } from "../types";
 import { READINESS, readinessGates, readinessScore } from "../lib/useStrategyLab";
 
 /** One number for "how close is this strategy to READY", with the ladder drawn
- * as notches so the percentage reads as what it is: gates cleared out of five.
+ * as notches so the percentage reads as what it is: gates cleared.
  *
  * Green only at 100%. Below that the fill is the same neutral accent as
  * TradeProgress, for the same reason - being 80% of the way along a process is
  * not evidence of an edge, and colouring it as success would say it is.
  *
- * The tooltip carries the caveat the number cannot carry on its own: four of
- * the five gates are pass/fail on merit, so this is a snapshot, not a countdown,
+ * The tooltip carries the caveat the number cannot carry on its own: all but
+ * one of the gates are pass/fail on merit, so this is a snapshot, not a countdown,
  * and it can move backwards. */
 export function ReadinessMeter({ evaluation }: { evaluation: StrategyEvaluation | null }) {
   const { pct, met, total, complete } = readinessScore(evaluation);
   const share = 100 / total;
-  // Notches derived from the gate count, so adding a sixth gate re-spaces them
-  // instead of leaving four hardcoded marks describing a five-step ladder.
+  // Notches derived from the gate count, so adding a gate re-spaces them.
   const notches = Array.from({ length: total - 1 }, (_, i) => (i + 1) * share);
 
   return (
@@ -24,7 +23,7 @@ export function ReadinessMeter({ evaluation }: { evaluation: StrategyEvaluation 
       title={
         `${pct}% of the way to READY - ${met} of ${total} checks passed.\n` +
         `Each check is worth ${share.toFixed(0)}%. Only the trade-count check fills gradually; ` +
-        `the other four are pass/fail on merit.\n` +
+        `the others are pass/fail on merit.\n` +
         `This can go DOWN: more trades can break a check that was passing.`
       }
     >
@@ -89,7 +88,7 @@ export function TradeProgress({ trades, eta }: { trades: number; eta?: string | 
   );
 }
 
-/** The four quality gates as met/unmet checkpoints. Pairs a symbol with colour
+/** The quality gates as met/unmet checkpoints. Pairs a symbol with colour
  * (never colour alone) so it reads without relying on hue. This is a scannable
  * summary of the shape; the evaluator's verdict_reason remains the precise
  * "why", shown alongside it. */

@@ -15,6 +15,19 @@ class Timeframe(str, Enum):
     D1 = "D1"
 
 
+# How long one bar lasts. A bar is stamped with its OPEN time, so the moment it
+# closed - the moment a strategy's signal is priced from - is that plus this.
+TIMEFRAME_SECONDS: dict[Timeframe, int] = {
+    Timeframe.M1: 60,
+    Timeframe.M5: 300,
+    Timeframe.M15: 900,
+    Timeframe.M30: 1800,
+    Timeframe.H1: 3600,
+    Timeframe.H4: 14400,
+    Timeframe.D1: 86400,
+}
+
+
 class Direction(str, Enum):
     LONG = "LONG"
     SHORT = "SHORT"
@@ -97,6 +110,17 @@ class AccountState:
     open_positions_count: int
     daily_pnl: float
     consecutive_stop_losses_today: int
+    # What every position open on the ACCOUNT would lose if its current stop
+    # were hit, in account currency (0 for a stop already at or past entry).
+    # None means it could not be worked out - a position with no stop, or a
+    # symbol whose tick value could not be read - and the live risk budget
+    # refuses on None rather than assume zero. Filled in by the engine loop
+    # just before a live signal is sized (EngineLoop._with_risk_inputs).
+    open_risk: float | None = 0.0
+    # Realised P&L of every closed trade on this account since it went live,
+    # from our own trades table. None = not supplied / could not be read. Only
+    # the live loss budget (Settings.live_loss_budget_usd) reads it.
+    lifetime_pnl: float | None = None
 
 
 @dataclass(frozen=True)

@@ -7,10 +7,10 @@ everywhere, and a blackout bug fixed once must be fixed everywhere.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from engine.core.interfaces.strategy import StrategyContext
-from engine.core.models import Candle, PositionStatus
+from engine.core.models import TIMEFRAME_SECONDS, Candle, PositionStatus
 
 # 16 FX majors/crosses + gold. Breadth is a data-rate decision, not an edge
 # claim: the lab needs ~100 closed trades before it will render a verdict, so a
@@ -126,15 +126,23 @@ NEWS_BLACKOUT_MINUTES = 30
 
 
 def news_blackout(
-    context: StrategyContext, as_of: datetime, minutes: int = NEWS_BLACKOUT_MINUTES
+    context: StrategyContext, bar: Candle, minutes: int = NEWS_BLACKOUT_MINUTES
 ) -> str | None:
     """Reason string if a high-impact event in one of this symbol's currencies
-    falls within `minutes` either side of `as_of`; None if clear."""
+    falls within `minutes` either side of the ENTRY a signal from `bar` would
+    make; None if clear.
+
+    The entry is the bar's CLOSE. A bar is stamped with its open, and until
+    2026-12-26 this took that stamp as the moment - so on hourly bars it was an
+    hour early: it refused trades 30 to 90 minutes after a release and never
+    one entered minutes before it, which is the one the rule is for. It takes
+    the bar now, not a time, so no caller can hand it the wrong one."""
+    entry = bar.time + timedelta(seconds=TIMEFRAME_SECONDS[bar.timeframe])
     relevant = ALL_CURRENCIES.get(context.symbol, ())
     for event in context.upcoming_news:
         if event.currency not in relevant or event.impact != "high":
             continue
-        if abs((event.time - as_of).total_seconds()) / 60 <= minutes:
+        if abs((event.time - entry).total_seconds()) / 60 <= minutes:
             return f"news blackout: {event.currency} '{event.title}' within {minutes}min"
     return None
 
