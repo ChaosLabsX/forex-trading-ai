@@ -24,10 +24,13 @@ refusal is the product.
 - **No demonstrated edge. Nothing is READY.** ~45,000 simulated trades across
   6 mechanisms and up to 16 years of history, and since the backtest was
   repaired on 2026-12-26, no signal re-tested on it predicts price even BEFORE
-  costs. The mean-reversion signal this file used to call real (+0.041R on FX,
-  +0.048R on indices) was a backtest fault: repaired, it is -0.005R and
-  -0.002R. `london_breakout_v1`, the live one, is -0.081R over 6,467 trades, CI
-  [-0.109, -0.054]. The one effect that was real, `gotobi_usdjpy_v1` (Japanese
+  costs. The same day nine published effects were each tested once on the years
+  after their papers: none passed. The closest, a day-trading system for stock
+  indices, made money on eight markets and lost on all seven held back. The
+  mean-reversion signal this file used to call real (+0.041R on FX, +0.048R on
+  indices) was a backtest fault: repaired, it is -0.005R and -0.002R.
+  `london_breakout_v1`, the live one, is -0.082R over 6,467 trades, CI
+  [-0.109, -0.055]. The one effect that was real, `gotobi_usdjpy_v1` (Japanese
   payment-day dollar buying), has been gone since 2018. Trading ahead of
   month-end rebalancing, the best-evidenced idea a 2026-12-26 literature search
   turned up, made nothing here after its paper's data ended. See
@@ -45,7 +48,7 @@ refusal is the product.
   no trade is refused for margin unless the broker itself would refuse it. Every
   other strategy is `enabled=false` on live. See
   [`docs/going-live.md`](docs/going-live.md).
-- **That is a bet on a strategy the evidence says loses.** Backtest -0.081R over
+- **That is a bet on a strategy the evidence says loses.** Backtest -0.082R over
   16 years, both halves negative; live -0.095R over 74 trades, -$66.00 by
   2026-12-23 (-$62.54 of it since the 2026-11-19 risk increase); demo +0.034R
   over 148, CI [-0.164, +0.240]. Live and its demo twins agree to 0.011R a
@@ -59,13 +62,16 @@ refusal is the product.
   *before* a trade is sized (lost today + open risk + this trade), so no trade
   risks more than 3% whatever `symbol_risk_pct` says; trades are sized on the
   smaller of balance and equity, not on broker credit; a $200 total loss budget
-  (`LIVE_LOSS_BUDGET_USD`); a pause that survives restarts; close-all that
+  (`LIVE_LOSS_BUDGET_USD`); no trade whose commission is 8% of its risk or more
+  (`LIVE_MAX_COMMISSION_PCT`); a pause that survives restarts; close-all that
   retries and pauses; failed MT5 reads that stop the pass instead of reading as
   "flat"; an order that fails is looked for in case it filled. On both: a
   signal older than 5 minutes, or stamped by a wrong clock, is not traded, and
   the news blackout is measured from the entry (it was an hour early). See "The rails added
   after the 2026-12-24 audit" in [`docs/safety-rails.md`](docs/safety-rails.md).
   **The per-pair risk row itself was NOT changed** - that is still the owner's.
+  Replayed over 16 years (`scripts/replay_limits.py`), the middle year on $585
+  goes from -$335 to -$133; with those seven pairs at 0.75% it would be -$73.
 - **Backtest figures dated before 2026-12-26 are too good** - by 0.038R a trade
   on `london_breakout_v1`, measured. The walk skipped the bar each trade was
   entered on. Do not quote them.
@@ -159,6 +165,7 @@ python scripts/backtest.py <key> XAUUSD   # one symbol + its own half-split
 python scripts/backtest.py <key> --bars 99999  # all the history the terminal has, not the last ~3 years
 python scripts/list_symbols.py            # broker symbol groups and their cost-in-R
 python scripts/diagnose_costs.py          # every input to the cost model
+python scripts/replay_limits.py           # what the live limits do to 16 years of live's trades (--collect first, once)
 
 # dashboard (from dashboard/)
 npm install && cp .env.example .env && npm run dev

@@ -6,7 +6,7 @@
 # strategy whose backtest FAILED over thousands of trades could still be
 # promoted by a lucky run of a hundred demo trades, and no line of code stood
 # in the way: london_breakout_v1 was "almost ready" at +0.034R over 148 demo
-# trades while its 16-year backtest loses, CI entirely below zero (-0.081R over
+# trades while its 16-year backtest loses, CI entirely below zero (-0.082R over
 # 6,467 as measured since 2026-12-26). Pooled by precision the demo carries about 2% of the weight. The
 # standing rule "screen with the backtest before the lab" was a sentence in a
 # document; this file makes it a condition (engine/evaluator.py::apply_screen).
@@ -24,7 +24,7 @@
 screens:
   london_breakout_v1:
     status: failed
-    ref: "research-log 2026-12-26 (-0.081R over 6,467, 16 years, CI below zero, both halves negative)"
+    ref: "research-log 2026-12-26 (-0.082R over 6,467, 16 years, CI below zero, both halves negative)"
   ema_trend_v1:
     status: none
     ref: "research-log: ~0 over 61 backtest trades - too rare to judge either way"

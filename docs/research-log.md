@@ -13,10 +13,16 @@ commission), entries filled at the next bar's open, and judged by a bootstrap
 backtest.** It never looked at the hour each trade was entered in. Repaired
 and re-run, mean reversion at H1 earns nothing before costs: -0.005R on FX
 over 6,057 trades (recorded +0.041R), -0.002R on six stock indices over 6,197
-(recorded +0.048R). `london_breakout_v1` over 16 years is -0.081R net, CI
-[-0.109, -0.054], and -0.007R before costs. No verdict changes, because every
+(recorded +0.048R). `london_breakout_v1` over 16 years is -0.082R net, CI
+[-0.109, -0.055], and -0.008R before costs. No verdict changes, because every
 test had failed. What changes is why: there was no edge for costs to eat.
 **Every backtest figure dated before 2026-12-26 is from the old backtest.**
+
+**2026-12-26: nine published ideas, each tested once, none passed.** Eight
+effects had faded since their papers, or cost more to trade here than they pay.
+The ninth, a day-trading system for stock indices, passed on eight markets and
+then lost on all seven held back. What did change is what the live strategy's
+losses can do to the account (next section).
 
 As it stood before that:
 
@@ -53,6 +59,62 @@ before it, 2015-2026 out of sample - failed on 2026-12-08:
 - the trades it kept made +0.014R over 1,708, CI [-0.041, +0.069];
 - it lifted the strategy ~0.06R a trade, in both halves;
 - but only to break-even (next).
+
+## 2026-12-26 - What the new live limits are worth, and a limit on the fee
+
+Not a search for an edge: nothing here picks a direction. `london_breakout_v1`
+earns nothing before costs (-0.008R), so what it loses is what it pays. How much
+of that reaches the account depends on size, and on leaving out the trades that
+are not worth their fee.
+
+**The fee.** The commission is fixed per lot, so a tighter stop makes it a larger
+part of the trade. The split registered on 2026-11-03 as H2 (commission as a
+share of the risk, at 8%), over 16 years on the repaired backtest:
+
+| Commission | Trades | Net [95% CI] | Halves |
+|---|---|---|---|
+| under 8% | 5,540 | -0.061R [-0.091, -0.032] | -0.060 / -0.063 |
+| 8% to 12% | 782 | -0.182R [-0.259, -0.103] | -0.145 / -0.220 |
+| 12% and over | 145 | -0.327R [-0.501, -0.152] | -0.334 / -0.320 |
+
+One trade in seven, and 36% of everything lost. In 2026 it is 38% of the trades,
+and 31 of live's first 74, because stops are tighter now. H2 failed as a way to
+make the strategy pay, and still does: the rest loses too. As a limit it needs no
+edge, only arithmetic that is known before the trade, so the live engine now
+refuses a trade whose commission is 8% of its risk or more
+(`live_max_commission_pct`). 8% is the figure registered in November; no other
+was tried. Those 31 live trades did worse in R (-0.14 each, the other 43 -0.06)
+and still made $13 between them, because the large ones among them won: 31
+trades settle nothing. The demo still takes every one, so this stays testable.
+
+**The limits, replayed.** `scripts/replay_limits.py` puts all 6,467 trades through
+the real `DefaultRiskEngine`, on $585 with $66 already lost, for a year started in
+each of 180 months (2011-2025). Each row adds to the one above
+(`docs/backtest-output/2026-12-26-live-limits-replay.txt`):
+
+| | Middle year | 95% of years | Years up | Worst day, middle year | Spends the $200 |
+|---|---|---|---|---|---|
+| the rules until 2026-12-26 | -$335 (-57%) | -$521 to +$132 | 6% | -12.1% | no limit |
+| 3% a day checked before the trade, $200 in all | -$134 (-23%) | -$135 to +$57 | 9% | -3.3% | 71% |
+| and no trade at 8% commission or more | -$133 (-23%) | -$135 to +$120 | 17% | -3.2% | 63% |
+| and the seven pairs at 0.75% (NOT set; the owner's) | -$73 (-12%) | -$134 to +$97 | 17% | -2.6% | 22% |
+
+The limits cut the loss by more than half. They do not turn it into a gain: five
+years in six still lose. The -$134 is the $200 budget doing its job: in most years
+it is what stops the trading.
+
+**Is the replay right?** Checked against the live record. 73 of live's 74 trades are
+in the backtest, same pair and hour, and end +0.008R +/- 0.079 apart; the demo's
+148 all are, +0.020R +/- 0.078 apart. From 19 November to 23 December it takes
+the same decision as the live engine on 50 of 52 signals. Left out: margin
+refusals; and USDCAD, CADJPY and AUDJPY have prices here only from 2025, so
+earlier years are without the pair set to the most risk.
+
+**Seven of the demo's 98 signals since go-live never came up on live** (-1.4R
+between them). Not a fault: in the five that can still be looked up the live
+engine evaluated all 16 pairs, and its server's slightly different prices put
+the setup just the other side of a rule (in four of them, an Asian range 1.50 to
+1.57 x ATR wide against a limit of 1.5).
 
 ## 2026-12-26 - Pre-registered: the noise area, a published day-trading system on stock indices
 
@@ -126,6 +188,43 @@ every effect below looked fine until its paper came out.
 until one passes is how a false one gets through.
 
 **Prediction.** Their system: 85%. Tests 1-4: 40%. All five: 25%.
+
+### Result (2026-12-26, run once, 14:28 UTC): passed where it was tested, failed on the markets held back
+
+Outputs: `docs/backtest-output/2026-12-26-noise_area.txt` and
+`...-noise_area-held-back.txt`. **It is their system**: 0.94 correlation with
+their published months, 69 months, the same sign in 91% of them.
+
+| | Eight main markets | Seven held back |
+|---|---|---|
+| Trades | 14,382 | 17,064 |
+| Before costs | +0.0148R (t +4.8) | +0.0040R (t +1.2) |
+| Costs | 0.0043R | 0.0104R |
+| **Net [95% CI]** | **+0.0104R [+0.0043, +0.0165]**, p 0.0005 | **-0.0064R [-0.0131, +0.0003]**, p 0.97 |
+| Halves | +0.0148 / +0.0061 | -0.0068 / -0.0060 |
+| At 1.5x costs | +0.0082R | -0.0116R |
+| Since publication | +0.0069R, p 0.11 | -0.0027R |
+
+Tests 1-4 passed, 5 did not, and the held-back markets, which had to be above
+zero, all seven lost money. **So it ends here: not written as a strategy, not
+started on the demo.** Of my predictions, the first two came in; all five did
+not.
+
+**What to keep from it.**
+
+- Cost is not the whole reason. Before any cost the held-back markets made a
+  quarter of what the main ones did. The paper says all twelve stock-index
+  futures were positive; here, after costs, nine of these fifteen indices were
+  not.
+- **US500 (+0.021R) and USTEC (+0.027R) look like the system the paper sells,
+  and choosing them now would be choosing winners after the race.** US2000
+  trades the same hours by the same rules and lost. The only honest data left
+  for that question is years that have not happened.
+- **The demo could not settle it soon.** The 31 months since publication measure
+  it to about +/-0.011R, the size of the effect itself. Telling it from nothing
+  would take the demo about three years.
+- Where it passed it made 1.6bp a trade on average: 12 cents on a $743
+  position, the smallest US500 one this broker sells.
 
 ## 2026-12-26 - Pre-registered: eight published effects, each tested once on the years after its paper
 
@@ -464,10 +563,14 @@ Outputs: `docs/backtest-output/2026-12-26-*.txt`. Net and gross R a trade, 95% C
 | | Recorded | Repaired |
 |---|---|---|
 | `london_breakout_v1`, 3.3 years | 1,302: gross +0.009, net -0.074 | 1,302: gross +0.006 [-0.056, +0.067], **net -0.082 [-0.144, -0.021]** |
-| `london_breakout_v1`, 16 years | 6,413: gross +0.028 [+0.000, +0.057], net -0.039 | 6,467: gross -0.007 [-0.035, +0.020], **net -0.081 [-0.109, -0.054]**, halves -0.065 / -0.098 |
+| `london_breakout_v1`, 16 years | 6,413: gross +0.028 [+0.000, +0.057], net -0.039 | 6,467: gross -0.008 [-0.035, +0.019], **net -0.082 [-0.109, -0.055]**, halves -0.065 / -0.099 |
 | `range_fade_v1` | 5,567: **gross +0.041 [+0.011, +0.071]**, net -0.042 | 6,057: **gross -0.005 [-0.032, +0.024]**, net -0.085 [-0.113, -0.057] |
 | `range_fade_index_v1` | 5,655: **gross +0.048 [+0.018, +0.078]**, net -0.025 | 6,197: **gross -0.002 [-0.030, +0.027]**, net -0.077 [-0.105, -0.048] |
 
+- **A second, small fault, found the same day:** a bar that opened beyond the
+  stop was booked as if it had filled at the stop. It now fills at that open.
+  It cost `london_breakout_v1` 0.001R a trade over 16 years (its row above has
+  it); the other rows predate it, and it can only lower them.
 - **The error, measured rather than simulated:** the same 6,467 London
   signals, scored both ways, read +0.038R too good on the old walk (standard
   error 0.006). On the last 3.3 years alone it is +0.013R (0.012) - too few

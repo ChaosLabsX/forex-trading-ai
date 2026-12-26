@@ -12,5 +12,5 @@ export type Backtest = {
 };
 
 export const BACKTESTS: Record<string, Backtest> = {
-  london_breakout_v1: { passed: false, n: 6467, mean: -0.081, low: -0.109, high: -0.054, period: "2010-2026" },
+  london_breakout_v1: { passed: false, n: 6467, mean: -0.082, low: -0.109, high: -0.055, period: "2010-2026" },
 };

@@ -1,0 +1,10 @@
+scripts/noise_area_test.py --confirm   at 2026-12-26T14:28Z, commit 77434df, script as registered in 77434df: unchanged
+
+THE NOISE AREA, HELD-BACK MARKETS
+    17064 trades over 120 months   before costs +0.0040R (t +1.19)   costs 0.0104R   NET -0.0064R [-0.0131, +0.0003]  t -1.89  p 0.96938
+    -1.14bp of the position a trade   halves -0.0068 / -0.0060   at 1.5x costs -0.0116   Sharpe -0.56   stopped out 0.1%
+    since publication (2024-05-13): 5101 trades, -0.0027R [-0.0155, +0.0102]  t -0.41  p 0.6582
+    by market (all, since): IT40 -0.002 -0.002 (2710)  STOXX50 -0.008 -0.001 (2835)  ES35 -0.006 +0.002 (2870)  F40 -0.008 -0.010 (2800)  US2000 -0.008 -0.015 (2084)  NETH25 -0.003 +0.009 (1879)  SWI20 -0.010 -0.003 (1886)
+    by year:   17 -0.016  18 -0.003  19 -0.008  20 +0.000  21 -0.013  22 +0.001  23 -0.014  24 -0.007  25 -0.007  26 +0.001
+    [NO ] net above zero, p < 0.05
+    [NO ] positive since publication
