@@ -1,8 +1,8 @@
 /** The dashboard's money arithmetic. `npm test` - Node runs TypeScript as is. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Trade } from "../src/types.ts";
-import { bySymbol, currencyRisk, openRisk, readTogether, riskStillOpen, sample, stakes, today } from "../src/lib/risk.ts";
+import type { StrategyAccount, Trade } from "../src/types.ts";
+import { bySymbol, currencyRisk, openRisk, pairRisks, readTogether, riskStillOpen, sample, stakes, today } from "../src/lib/risk.ts";
 
 let id = 0;
 function trade(symbol: string, over: Partial<Trade> = {}): Trade {
@@ -84,4 +84,18 @@ test("the three records read together", () => {
   );
   assert.match(readTogether({ ...live, high: -0.05 }, { n: 900, mean: 0.02, low: -0.01, high: 0.05 }), /includes zero\. Live is doing worse/);
   assert.equal(readTogether(live, null), "");
+});
+
+test("each pair's risk as the engine stores it, with its record beside it - and as set by hand", () => {
+  const link = (symbol_risk_pct: StrategyAccount["symbol_risk_pct"]): StrategyAccount => ({
+    id: 1, strategy_name: "london_breakout_v1", account_key: "icmarkets-live", enabled: true, live_override: true, risk_pct: 0.75, symbol_risk_pct,
+  });
+  const record = { trades: 865, wins: 278, average: -0.133, expected: -0.096 };
+  const at = "2026-12-28T07:00:00+00:00";
+  assert.deepEqual(pairRisks(link({ USDCHF: 0.41, GBPJPY: 0.63, _record: { USDCHF: record }, _at: at })), {
+    pairs: [{ symbol: "GBPJPY", pct: 0.63, record: null }, { symbol: "USDCHF", pct: 0.41, record }],
+    at,
+  });
+  assert.deepEqual(pairRisks(link({ USDCAD: 7, NZDUSD: "6", EURUSD: 0 })), { pairs: [{ symbol: "USDCAD", pct: 7, record: null }], at: null });
+  assert.deepEqual(pairRisks(link(null)), { pairs: [], at: null });
 });

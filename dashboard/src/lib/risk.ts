@@ -1,4 +1,4 @@
-import type { Trade } from "../types";
+import type { StrategyAccount, Trade } from "../types";
 
 /** Below this many trades an average is noise, so none is drawn as if it meant
  * something. Same number as the evaluator's first verdict
@@ -134,6 +134,24 @@ export function stakes(trades: Trade[], since: Date): { min: number; typical: nu
     .sort((a, b) => a - b);
   if (!amounts.length) return null;
   return { min: amounts[0], typical: amounts[Math.floor(amounts.length / 2)], max: amounts[amounts.length - 1] };
+}
+
+export type PairRecord = { trades: number; wins: number; average: number | null; expected: number | null };
+export type PairRisk = { symbol: string; pct: number; record: PairRecord | null };
+
+/** Each pair's own risk, in name order, and when the engine last changed them
+ * (null: they were set by hand). The engine keeps its notes beside the numbers,
+ * under keys that start with "_" (engine/auto_risk.py). */
+export function pairRisks(link: StrategyAccount): { pairs: PairRisk[]; at: string | null } {
+  const { _record, _at, ...numbers } = link.symbol_risk_pct ?? {};
+  const records = (_record ?? {}) as Record<string, PairRecord>;
+  return {
+    pairs: Object.entries(numbers)
+      .filter((entry): entry is [string, number] => typeof entry[1] === "number" && entry[1] > 0)
+      .map(([symbol, pct]) => ({ symbol, pct, record: records[symbol] ?? null }))
+      .sort((a, b) => a.symbol.localeCompare(b.symbol)),
+    at: typeof _at === "string" ? _at : null,
+  };
 }
 
 export type Estimate = { n: number; mean: number; low: number | null; high: number | null };

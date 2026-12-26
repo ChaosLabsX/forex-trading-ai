@@ -93,6 +93,10 @@ export type StrategyAccount = {
   account_key: string;
   enabled: boolean;
   live_override: boolean;
+  /** % of the account per trade; null = the engine's default. */
+  risk_pct: number | null;
+  /** The same, pair by pair. Read it with pairRisks (lib/risk.ts). */
+  symbol_risk_pct: Record<string, unknown> | null;
 };
 
 /** One evaluator snapshot for a (strategy, account) pair. */

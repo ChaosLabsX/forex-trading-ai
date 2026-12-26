@@ -129,6 +129,13 @@ The live view opens with two panels, above the money (`RiskNow.tsx`,
   `scripts/test_engine_rails.py` fails if it disagrees with
   `config/screens.yaml`, which is what the engine reads.
 
+Under the P&L, **Risk of the next trade** (`PairRisk.tsx`, `pairRisks` in
+`lib/risk.ts`) shows what each pair's next live trade may risk and the record
+behind it. The engine sets those numbers (`engine/auto_risk.py`) and keeps its
+notes beside them in `strategy_accounts.symbol_risk_pct`, under `_record` and
+`_at`; without `_at` the panel says they were set by hand. In name order, never
+best first.
+
 They exist because of one decision. On 2026-11-19 live risk was raised 7-9x on
 seven pairs. This page then showed a table ranking pairs by dollars, best
 first, with a bare trade count, and a demo expectancy with no label. It showed

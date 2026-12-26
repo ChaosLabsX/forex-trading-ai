@@ -11,6 +11,7 @@ import { AccountFilter } from "./AccountFilter";
 import { PnlReport } from "./PnlReport";
 import { RiskNow } from "./RiskNow";
 import { Evidence } from "./Evidence";
+import { PairRisk } from "./PairRisk";
 import { Engines } from "./Engines";
 import { StrategyLab } from "./StrategyLab";
 import { OpenTrades } from "./OpenTrades";
@@ -145,6 +146,7 @@ export function Dashboard({ session }: { session: Session }) {
               openCount={scoped.open.length}
             />
           )}
+          {isLive && activeKey && <PairRisk links={lab.links} liveKey={activeKey} />}
           <StatTiles
             health={scoped.health}
             openTrades={scoped.open}
