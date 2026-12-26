@@ -102,8 +102,8 @@ def main() -> int:
         broker = types.SimpleNamespace(get_open_positions=result)
         md = types.SimpleNamespace(get_latest_tick=lambda s: None)
         ex = types.SimpleNamespace(manage_open_position=lambda p, t, b: None)
-        loop = bare_loop(_engine=types.SimpleNamespace(broker=broker, execution_engine=ex, market_data=md, strategies=[]),
-                         _flat=None, _market_data_block=None, _ticket_owner={})
+        loop = bare_loop(_engine=types.SimpleNamespace(broker=broker, execution_engine=ex, market_data=md),
+                         _flat=None, _market_data_block=None)
         loop._note_block = lambda where, exc: None
         loop._flat = "before"
         loop._manage_open_positions()

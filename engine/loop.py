@@ -32,7 +32,6 @@ from engine.reporting import (
     broker_down,
     emergency_closed,
     engine_event,
-    exit_overdue,
     execution_failed,
     format_readiness_change,
     gate_changed,
@@ -235,9 +234,6 @@ class EngineLoop:
     _owners_loaded = False  # the trades table has been read at least once by this process
     # ticket -> trades row that could not be written; retried every pass.
     _unsaved_trades: dict | None = None
-    # ticket -> monotonic time its strategy's exit first failed; None in place of
-    # the time once that has been reported. See _close_due.
-    _exits_failing: dict | None = None
     # A close-all in progress - see _emergency_close_all.
     _close_all: dict | None = None
 
@@ -717,9 +713,6 @@ class EngineLoop:
             if symbol in self._unavailable_instruments:
                 continue
 
-            if account_state is not None:
-                self._close_due(symbol, candles_by_timeframe, open_positions)
-
             if account_state is not None and not self._book_unsure:
                 self._evaluate_strategies(
                     symbol, candles_by_timeframe, account_state, open_positions, upcoming_news
@@ -1045,84 +1038,10 @@ class EngineLoop:
                 missing.append(f"{symbol} #{ticket}")
         return missing
 
-    def _owner(self, position: Position):
-        """The loaded strategy that opened this position, or None: opened by
-        hand, by a strategy since retired, or not yet looked up."""
-        name = self._ticket_owner.get(position.id)
-        return next((s for s in self._engine.strategies if s.name == name), None)
-
-    def _leaves_stops_alone(self, position: Position) -> bool:
-        """Whether this position's strategy opted out of stop management.
-
-        Until the trades table has been read once - a restart while the database
-        is down - nobody can say whose position it is, so one that could belong
-        to such a strategy is left alone as well: it still has its own stop, and
-        a stop tightened by mistake is not put back."""
-        owner = self._owner(position)
-        if owner is not None:
-            return not getattr(owner, "manage_stops", True)
-        return not self._owners_loaded and any(
-            not getattr(s, "manage_stops", True) and position.symbol in s.instruments
-            for s in self._engine.strategies
-        )
-
-    def _close_due(self, symbol: str, candles_by_timeframe: dict, open_positions: list) -> None:
-        """Close this symbol's positions whose own strategy says their time is up.
-
-        Runs while paused, and for a strategy no longer allowed to open: both
-        stop NEW trades, and a trade whose edge was measured to a certain hour
-        has none after it. Asked before the symbol's entries, but after a close
-        nothing more is evaluated this pass - today's result, the open risk and
-        the position list all predate it, so the next pass, a minute away and
-        well inside the signal-age limit, reads them again and then decides.
-
-        A close that fails changes nothing: the position is still in the list,
-        still counted by every limit, still behind its stop, and asked about
-        again next pass. A shut market is the ordinary reason."""
-        for position in open_positions:
-            strategy = self._owner(position) if position.symbol == symbol else None
-            ask = getattr(strategy, "exit_reason", None)
-            if ask is None:
-                continue
-            try:
-                reason = ask(position, candles_by_timeframe)
-            except Exception:
-                logger.exception("strategy %s failed deciding the exit of %s", strategy.name, position.id)
-                continue
-            if not reason:
-                continue
-            try:
-                self._engine.broker.close_position(position.id)
-            except Exception as exc:
-                self._exit_failed(position, strategy.name, reason, exc)
-                continue
-            (self._exits_failing or {}).pop(position.id, None)
-            logger.info("closed %s %s (%s): %s", strategy.name, symbol, position.id, reason)
-            self._book_unsure = True
-
-    def _exit_failed(self, position: Position, strategy_name: str, reason: str, exc: Exception) -> None:
-        """Logged at once, reported once if it goes on. The result is not known
-        for certain - an order can fill and its answer be lost - and need not
-        be: the next pass lists the position or it does not."""
-        if self._exits_failing is None:
-            self._exits_failing = {}
-        now = time.monotonic()
-        if position.id not in self._exits_failing:
-            self._exits_failing[position.id] = now
-            logger.warning("could not close %s %s (%s; %s): %s - trying every pass",
-                           strategy_name, position.symbol, position.id, reason, exc)
-            return
-        since = self._exits_failing[position.id]
-        if since is not None and now - since >= UNRESOLVED_CLOSE_ALERT_SECONDS:
-            self._exits_failing[position.id] = None
-            _notify_all(self._engine, "exit_overdue",
-                        exit_overdue(position, strategy_name, self._account_label(), reason, str(exc)))
-
     def _manage_open_positions(self) -> None:
         """Per-cycle breakeven/trailing-stop management. Purely protective (it
         only ever tightens a stop toward profit), so it runs even while paused -
-        pausing stops opening new trades, not guarding open ones. A strategy can
-        opt out (StrategyPlugin.manage_stops)."""
+        pausing stops opening new trades, not guarding open ones."""
         broker = self._engine.broker
         execution_engine = self._engine.execution_engine
         market_data = self._engine.market_data
@@ -1159,8 +1078,6 @@ class EngineLoop:
             return
 
         for position in positions:
-            if self._leaves_stops_alone(position):
-                continue
             try:
                 tick = market_data.get_latest_tick(position.symbol)
             except Exception:

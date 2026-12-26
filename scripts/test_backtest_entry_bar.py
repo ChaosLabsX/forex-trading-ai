@@ -34,7 +34,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import backtest as bt                                                              # noqa: E402
 from engine.config import Settings                                                 # noqa: E402
-from engine.core.interfaces.strategy import StrategyEvaluation, StrategyPlugin     # noqa: E402
+from engine.core.interfaces.strategy import StrategyEvaluation                     # noqa: E402
 from engine.core.models import Candle, Direction, Signal, Timeframe               # noqa: E402
 
 UTC = timezone.utc
@@ -52,8 +52,7 @@ def check(label: str, got, want) -> bool:
     return ok
 
 
-def run(after_signal: list[tuple], fire_offsets=(0,), take_profit=TARGET, stop=STOP, max_hold=None, managed=True,
-        leave_after=None):
+def run(after_signal: list[tuple], fire_offsets=(0,), take_profit=TARGET, stop=STOP, max_hold=None, managed=True):
     """Bars: FLAT quiet ones, the signal bar (closing at ENTRY), then
     `after_signal` as (open, high, low, close) - its first element is the ENTRY
     bar. The strategy fires on the bars FLAT + each of `fire_offsets`. Returns
@@ -71,18 +70,6 @@ def run(after_signal: list[tuple], fire_offsets=(0,), take_profit=TARGET, stop=S
             Signal("stub", ctx.symbol, Direction.LONG, Timeframe.H1, ENTRY, stop, take_profit, "fire"), "fire")
 
     strategy = types.SimpleNamespace(name="stub", required_timeframes=(Timeframe.H1,), evaluate=evaluate)
-    if leave_after is not None:  # a real plugin that leaves once `leave_after` bars have closed since it got in
-
-        class ByTheClock(StrategyPlugin):
-            name, required_timeframes, instruments, manage_stops = "stub", (Timeframe.H1,), ("EURUSD",), False
-
-            def evaluate(self, context):
-                return evaluate(context)
-
-            def exit_reason(self, position, candles):
-                done = [c for c in candles[Timeframe.H1] if c.time >= position.opened_at]
-                return "time" if len(done) >= leave_after else None
-        strategy = ByTheClock()
     if max_hold is not None:
         strategy.backtest_max_hold_bars = max_hold
     md = types.SimpleNamespace(get_history=lambda symbol, tf, count: history)
@@ -138,16 +125,6 @@ def main() -> int:
     got = run(rising, take_profit=None, stop=0.9000, max_hold=3, managed=False)
     passed.append(check("hold limit 3 = three bars AFTER the entry bar: marked out at that bar's close (+0.004)",
                         got, [("timeout", 0.004, "timeout", 0.004)]))
-
-    print("\nan exit the strategy decides, as the engine asks for it")
-    path = [QUIET, (1.0000, 1.0012, 0.9999, 1.0010), (1.0010, 1.0011, 0.9998, 1.0003), (1.0005, 1.0005, 1.0005, 1.0005)]
-    got = run(path, take_profit=None, stop=0.9990, leave_after=3)
-    passed.append(check("out at the open after the third bar closes (+0.5R), its stop not moved to entry at +1.2R on the way",
-                        got, [("timeout", 0.5, "timeout", 0.5)]))
-    got = run([QUIET, (1.0000, 1.0001, 0.9989, 0.9999), QUIET], take_profit=None, stop=0.9990, leave_after=3)
-    passed.append(check("its stop still comes first", got, [("loss", -1.0, "loss", -1.0)]))
-    got = run([QUIET, (1.0004, 1.0004, 1.0004, 1.0004), QUIET, QUIET], fire_offsets=(0, 1, 2), take_profit=None, stop=0.9990, leave_after=1)
-    passed.append(check("it can leave and get in again on the same bar", len(got), 3))
 
     print("\na bar that opens beyond the stop fills at its open")
     got = run([QUIET, (0.9985, 0.9988, 0.9980, 0.9986)])

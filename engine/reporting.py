@@ -236,18 +236,6 @@ def trade_unresolved(symbol: str, ticket: str, strategy: str, account: str) -> s
     )
 
 
-def exit_overdue(position, strategy: str, account: str, reason: str, why: str) -> str:
-    """A strategy's own exit fell due and the broker has not accepted the close
-    for UNRESOLVED_CLOSE_ALERT_SECONDS. Sent once a trade."""
-    return _line(
-        "⚠️",
-        f"STILL OPEN  ·  {position.symbol} {position.direction.value}",
-        f"{strategy}  ·  {account}",
-        f"due to close ({reason}) but the broker has not accepted it: {why}\n"
-        "Its stop still applies. The engine tries again every minute.",
-    )
-
-
 def emergency_closed(account: str, closed: int, failed: list, unlisted: list[str] | None = None) -> str:
     """What emergency close-all actually did, and that the engine is paused.
     `unlisted`: open on record, but MT5 neither lists nor shows them closed."""
