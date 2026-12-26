@@ -54,6 +54,72 @@ before it, 2015-2026 out of sample - failed on 2026-12-08:
 - it lifted the strategy ~0.06R a trade, in both halves;
 - but only to break-even (next).
 
+## 2026-12-26 - Pre-registered: eight published effects, each tested once on the years after its paper
+
+Written and committed before any return for it was computed.
+
+**Why this shape.** Every strategy here so far was a chart pattern on H1 bars,
+paying a toll of 0.05-0.10R for an edge that turned out to be zero. The owner
+has asked, again, for something that can earn, and wants live to keep trading.
+So: effects other people found and published, each with a stated reason to
+exist, each judged only on years its authors did not have. That is what
+separates this from mining - the choosing was done by them, on other data.
+
+**The rules, one version each** (`scripts/anomaly_screen.py`; server time is
+New York + 7h):
+
+| | Rule | From | Tested from | Why it might exist |
+|---|---|---|---|---|
+| R1 | **index panic**: a stock index closes its cash session in the bottom tenth of the day's range - buy that close, sell the next | Pagonidis 2013 | 2013-05-13 (hourly data here begins 2016) | whoever sells into the close pays for immediacy; index products turned day-to-day index returns negatively related (Baltussen, van Bekkum & Da, *JFE* 2019) |
+| R2 | **gold in Asia**: buy 18:00, sell 02:00 New York | Copenhagen Business School thesis, 2019 | 2019-01-01 | Chinese and Indian buyers pay up in their own hours |
+| R3 | dollars bought into the ECB fix: sell EUR, GBP 02:00-08:00 New York | Krohn, Mueller & Whelan, *JF* 2024 | 2020-01-01 | dealers hedge the dollars customers want at the fix |
+| R4 | ...and sold after the London fix: buy EUR, GBP 11:00-16:00 | same | 2020-01-01 | the reversal |
+| R5 | ...and after Tokyo's: buy EUR, GBP, JPY until 02:00 | same | 2020-01-01 | the reversal |
+| R6 | the last half hour of a stock session follows the day so far | Baltussen, Da, Lammers & Martens, *JFE* 2021 | 2020-06-01 | option dealers hedge in the direction of the move |
+| R7 | bitcoin 21:00-23:00 UTC | Quantpedia, 2022 | 2022-02-04 | the hours when no major exchange is open |
+| R8 | turn of the month: indices, last trading day and the next three | McConnell & Xu, *FAJ* 2008 | 2006-01-01 (2016 here) | month-end money arriving |
+
+Markets: R1, R6, R8 on US500, USTEC, US30, DE40, UK100, JP225, HK50, AUS200;
+R2 XAUUSD; R3-R4 EURUSD, GBPUSD; R5 those and USDJPY; R7 BTCUSD. Every test
+ends 2026-12-24.
+
+**Left out, and why.** The 2-3 a.m. "overnight drift" in US index futures: its
+own authors report it flat since 2021 (New York Fed, July 2026). Short-side R1:
+dead since 2013 (below). Trend following, month-end rebalancing, breakouts and
+H1 mean reversion: already tested here. Carry and value: the broker keeps them.
+
+**What I already know, so nobody mistakes this for blind.** Quantpedia re-ran
+R1 on 15-16 US-listed ETFs for 2013-2026 (read today): the long side made 5.0%
+a year at a Sharpe of 1.1 without costs, invested about a tenth of the time -
+roughly 0.2% a trade - and the short side stopped working. Those are the same
+years and some of the same markets. A pass here is therefore NOT a second
+discovery. It answers a different question: does it survive on this broker's
+prices, at hours one can trade, after spread and overnight financing. A sales
+blog also claims gold's 2021-2026 rise came mostly in Asian hours (R2).
+
+**Costs.** Median spread from real ticks in the first five minutes of the hour
+each rule trades at (12 weekdays to 2026-12-18), $7 a lot on FX and metals, and
+today's overnight financing, three nights on the day the broker charges three.
+Today's costs on every year: what would it make now.
+
+**Pass criteria, all of them.** (1) Mean net return a trade above zero with p <
+0.05, one-sided, AFTER Holm's correction for eight rules, counting each
+calendar month as one observation because indices fall together. (2) Positive
+in both chronological halves. (3) Still positive if every cost is half as high
+again. (4) For the rules that only ever buy (R1, R2, R7, R8): beats simply
+holding the same market for as long, p < 0.05 - otherwise it is a bull market
+with extra steps.
+
+**If something passes.** It is run once more, unchanged, on markets held back
+until then (for R1 fourteen smaller indices, for R2 silver, for R7 ether), and
+must be positive there with p < 0.05. R1 must also survive with a stop of
+2 x ATR(14, daily) under it, because the engine and the account's 3% daily cap
+need one: 95% CI of that version entirely above zero. Then, and only then, it
+is written as a strategy and starts on demo. Nothing that fails is adjusted:
+no other threshold, hour, holding time or market list.
+
+**Prediction.** R1 passes: 45%. R2: 30%. R7, R8: 10-15% each. R3-R6: 5-10% each.
+
 ## 2026-12-26 - Pre-registered: does month-end rebalancing still move US500 since the paper's data ended?
 
 Written before any price or yield for this test has been loaded.

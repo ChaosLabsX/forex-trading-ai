@@ -48,3 +48,6 @@ backups/
 # to reach the VPS or the accounts, and any list of unfixed weaknesses, goes
 # here and never into docs/.
 private/
+
+# Price history downloaded for research (scripts/anomaly_screen.py --fetch)
+data/
