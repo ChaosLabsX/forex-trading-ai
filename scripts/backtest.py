@@ -425,11 +425,17 @@ def simulate_trade(
     future_bars,
     manager: StopManager | None = None,
     max_hold_bars: int = MAX_HOLD_BARS,
+    exit_price: float | None = None,
 ) -> SimResult:
     """simulate_outcome, also saying how many bars the trade lasted - which is
     what lets the caller keep one position per symbol and charge financing for
     the nights held. `take_profit=None` is a trade with no target: it ends at
-    its stop (wherever the engine has moved it to) or at the hold limit."""
+    its stop (wherever the engine has moved it to) or at the hold limit -
+    there, at `exit_price` if the caller knows it, else at the last close.
+
+    A bar that OPENS beyond the stop fills there, not at the stop: the broker
+    has nothing better to offer. Until 2026-12-26 it was booked as exactly the
+    stop, which flatters any trade held over a night or a weekend."""
     risk = abs(entry_price - stop_loss)
     if risk <= 0:
         return SimResult("loss", -1.0, 0)
@@ -437,11 +443,14 @@ def simulate_trade(
     position = manager.open(direction, entry_price, stop_loss, take_profit) if manager else None
     stop = stop_loss
 
-    def stopped_out(bars: int) -> SimResult:
-        if stop == stop_loss:
+    def stopped_out(bars: int, opened: float | None = None) -> SimResult:
+        """At the stop, or at the bar's open if that was already past it."""
+        gapped = opened is not None and ((opened < stop) if is_long else (opened > stop))
+        filled = opened if gapped else stop
+        if stop == stop_loss and not gapped:
             return SimResult("loss", -1.0, bars)
-        signed = (stop - entry_price) if is_long else (entry_price - stop)
-        return SimResult("moved_stop", signed / risk, bars)
+        signed = (filled - entry_price) if is_long else (entry_price - filled)
+        return SimResult("loss" if stop == stop_loss else "moved_stop", signed / risk, bars)
 
     last_close = entry_price
     held = 0
@@ -449,7 +458,7 @@ def simulate_trade(
         last_close = bar.close
         worst, best = (bar.low, bar.high) if is_long else (bar.high, bar.low)
         if (worst <= stop) if is_long else (worst >= stop):
-            return stopped_out(held)
+            return stopped_out(held, bar.open if held > 1 else None)
         if take_profit is not None and ((best >= take_profit) if is_long else (best <= take_profit)):
             reward = abs(take_profit - entry_price)
             return SimResult("win", reward / risk, held)
@@ -461,6 +470,8 @@ def simulate_trade(
                 if (bar.close <= stop) if is_long else (bar.close >= stop):
                     return stopped_out(held)
     # never resolved: mark to market at the last close we saw
+    if exit_price is not None and held == max_hold_bars:
+        last_close = exit_price
     signed = (last_close - entry_price) if is_long else (entry_price - last_close)
     return SimResult("timeout", signed / risk, held)
 
@@ -517,6 +528,17 @@ def closed_context(bars: list, times: list, as_of: datetime, entry_tf: Timeframe
     return bars[max(0, end - window) : end]
 
 
+def bars_until_exit(strategy: StrategyPlugin, position: Position, candles_at, first: int, last: int) -> int | None:
+    """How many bars from `first` (the entry bar) the trade is held before the
+    strategy's own exit_reason() ends it, asked as the engine asks: after each
+    bar closes, with what had closed by then. None if it never does by `last`."""
+    for j in range(first, last + 1):
+        candles = candles_at(j)
+        if candles is not None and strategy.exit_reason(position, candles):
+            return j - first + 1
+    return None
+
+
 def run_backtest_for_symbol(
     strategy: StrategyPlugin, md: MT5MarketDataProvider, symbol: str, manager: StopManager
 ) -> list[TradeOutcome]:
@@ -568,24 +590,30 @@ def run_backtest_for_symbol(
     # open trade is now handed to the strategy until the bar it ends on.
     open_position: Position | None = None
     open_until = -1
+    leaves_by_clock = getattr(type(strategy), "exit_reason", None) not in (None, StrategyPlugin.exit_reason)
+    if not getattr(strategy, "manage_stops", True):
+        manager = None
 
-    # stop at len-2: a signal on bar i needs bar i+1 to exist to fill the entry
-    for i in range(max(entry_window, first_real), len(entry_all) - 2):
+    def candles_at(i: int) -> dict | None:
+        """What the strategy may see once bar i has closed; None if a slower
+        timeframe has too little history yet."""
         window = entry_all[i - entry_window : i + 1]
-        as_of = window[-1].time
-
         candles: dict = {entry_tf: window}
-        starved = False
         for tf in context_tfs:
             # Only bars that had already CLOSED when this one did - see
             # closed_context for the look-ahead this replaced.
-            sliced = closed_context(context_bars[tf], context_times[tf], as_of, entry_tf, tf, WINDOW[tf])
+            sliced = closed_context(context_bars[tf], context_times[tf], window[-1].time, entry_tf, tf, WINDOW[tf])
             if len(sliced) < WINDOW[tf]:
-                starved = True
-                break
+                return None
             candles[tf] = sliced
-        if starved:
+        return candles
+
+    # stop at len-2: a signal on bar i needs bar i+1 to exist to fill the entry
+    for i in range(max(entry_window, first_real), len(entry_all) - 2):
+        candles = candles_at(i)
+        if candles is None:
             continue
+        as_of = candles[entry_tf][-1].time
 
         context = StrategyContext(
             symbol=symbol,
@@ -628,15 +656,23 @@ def run_backtest_for_symbol(
         # every strategy declares it (gotobi_usdjpy_v1: 6 bars to the 01:00 UTC
         # mark-out), so with the entry bar now walked it is one more.
         future = entry_all[i + 1 :]
-        managed = simulate_trade(
-            signal.direction, entry_fill, signal.stop_loss, signal.take_profit, future, manager, max_hold + 1
-        )
-        fixed = simulate_trade(
-            signal.direction, entry_fill, signal.stop_loss, signal.take_profit, future, None, max_hold + 1
-        )
         entry_bar = entry_all[i + 1]
         open_position = Position("bt-open", symbol, signal.direction, 0.0, entry_fill, signal.stop_loss,
                                  signal.take_profit, PositionStatus.OPEN, entry_bar.time)
+        hold, exit_price = max_hold + 1, None
+        if leaves_by_clock:
+            # The engine closes at market once the bar that ends the trade has
+            # closed: the next bar's open.
+            last = min(i + hold, len(entry_all) - 2)
+            hold = bars_until_exit(strategy, open_position, candles_at, i + 1, last) or hold
+            if i + 1 + hold < len(entry_all):
+                exit_price = entry_all[i + 1 + hold].open
+        managed = simulate_trade(
+            signal.direction, entry_fill, signal.stop_loss, signal.take_profit, future, manager, hold, exit_price
+        )
+        fixed = simulate_trade(
+            signal.direction, entry_fill, signal.stop_loss, signal.take_profit, future, None, hold, exit_price
+        )
         open_until = i + managed.bars_held  # the bar the managed trade ends on (bars_held counts the entry bar)
 
         def financing(sim: SimResult) -> float:
