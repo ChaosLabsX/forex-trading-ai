@@ -120,6 +120,54 @@ no other threshold, hour, holding time or market list.
 
 **Prediction.** R1 passes: 45%. R2: 30%. R7, R8: 10-15% each. R3-R6: 5-10% each.
 
+### Result (2026-12-26, run once, 14:15 UTC): none of the eight passed
+
+Output: `docs/backtest-output/2026-12-26-published_effects.txt`. Basis points
+a trade.
+
+| | Trades | Before costs | Costs | Net [95% CI] | t | p, corrected | Halves | Fails on |
+|---|---|---|---|---|---|---|---|---|
+| R1 index panic | 1,836 | +9.97 | 4.44 | +5.54 [-2.02, +13.10] | +1.45 | 0.45 | +8.1 / +3.0 | significance; no better than holding |
+| R2 gold in Asia | 2,060 | +2.81 | 0.44 | +2.37 [+0.16, +4.59] | +2.12 | 0.15 | +0.5 / +4.2 | the correction; no better than holding |
+| R3 into the ECB fix | 3,621 | +0.91 | 0.72 | +0.18 [-0.91, +1.28] | +0.33 | 1.00 | +0.6 / -0.2 | everything |
+| R4 after the London fix | 3,614 | -0.01 | 0.72 | -0.74 [-1.51, +0.03] | -1.90 | 1.00 | -0.3 / -1.2 | everything |
+| R5 after the Tokyo fix | 5,434 | +0.09 | 0.74 | -0.65 [-1.38, +0.08] | -1.76 | 1.00 | -0.1 / -1.2 | everything |
+| R6 last half hour | 12,022 | +0.05 | 0.60 | -0.56 [-1.11, 0.00] | -1.98 | 1.00 | +0.4 / -1.5 | everything |
+| R7 bitcoin 21-23 UTC | 1,752 | +7.47 | 3.06 | +4.41 [+0.33, +8.50] | +2.14 | 0.15 | +7.6 / +1.3 | the correction only |
+| R8 turn of the month | 950 | +18.63 | 16.20 | +2.43 [-27.95, +32.81] | +0.16 | 1.00 | +2.6 / +2.3 | everything but its halves |
+
+**The code could see them.** The same rules on the authors' own years
+(`--control`, added afterwards; it can pass nothing), before costs:
+
+| | The authors' years | Since |
+|---|---|---|
+| R2 | +5.44 (t 4.0) | +2.81 (t 2.5) |
+| R3 | +2.20 (t 4.2) | +0.91 (t 1.6) |
+| R4 | +1.23 (t 2.9) | -0.01 |
+| R5 | +0.94 (t 3.8) | +0.09 |
+| R6 | +2.31 (t 1.5) | +0.05 |
+| R7 | +18.42 (t 4.6) | +7.47 (t 3.8) |
+
+All six were there, and all six have at least halved since, three of them to
+nothing. "Published and real" is not "still paying".
+
+**What to keep from it.**
+
+- **Holding overnight is what an index trade cannot afford here.** The broker
+  charges a long index position 2.7bp a night, 10% a year, three nights on a
+  Friday. It took nearly half of R1's gross and all of R8's.
+- **R7 came nearest**: it fails only on the correction for having tried eight
+  things, which is what the correction is for. At the same size it needs about
+  two more years; 2026 is -7.0 so far. No other hour, no "summer only" (its
+  winter hours pay a night's financing) - that would be fitting the noise.
+- **What R1 has left is all in New York**: USTEC +29.9, US500 +14.1, US30 +9.5,
+  the other five nothing. Quantpedia's funds all close in New York too, so
+  that is a fair question for years that have not happened yet. It is not a
+  result.
+- The held-back markets were not looked at. Five of the fourteen could not have
+  been: CA60, SE30, MidDE50, NOR25 and SA40 stop trading with their exchange or
+  soon after, so too few hourly bars survive the data filter.
+
 ## 2026-12-26 - Pre-registered: does month-end rebalancing still move US500 since the paper's data ended?
 
 Written before any price or yield for this test has been loaded.

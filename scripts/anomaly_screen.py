@@ -5,6 +5,7 @@ years AFTER the data their authors used.
     .venv\Scripts\python.exe scripts\anomaly_screen.py --check         # is the data fit for this? prints no returns
     .venv\Scripts\python.exe scripts\anomaly_screen.py --run           # the pre-registered test
     .venv\Scripts\python.exe scripts\anomaly_screen.py --confirm R1    # a rule that passed, on markets held back
+    .venv\Scripts\python.exe scripts\anomaly_screen.py --control       # can this code find the effects where they were found?
 
 The rules, the windows and the pass criteria are in docs/research-log.md,
 "Pre-registered: eight published effects" (2026-12-26), written and committed
@@ -23,7 +24,7 @@ import json
 import math
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -694,6 +695,29 @@ def confirm(key: str) -> int:
     return 0
 
 
+# The authors' own years, as far back as this broker's bars reach. R1 and R8 have none.
+AUTHORS_YEARS = {
+    "R2": ("2016-01-01", "2018-12-31"), "R3": ("2010-11-18", "2019-12-31"), "R4": ("2010-11-18", "2019-12-31"),
+    "R5": ("2010-11-18", "2019-12-31"), "R6": ("2015-01-01", "2020-05-31"), "R7": ("2017-01-02", "2022-02-03"),
+}
+
+
+def control() -> int:
+    """The same rules on the years they were found in. "No effect" means little
+    from code that could not have seen one. Added after --run, and it can pass
+    nothing: these years are the authors' own."""
+    print("before costs, bp a trade      the authors' years                since")
+    for key, (since, until) in AUTHORS_YEARS.items():
+        rule = RULES[key]
+        old, _ = gather(replace(rule, since=since), rule.markets)
+        new, _ = gather(rule, rule.markets)
+        _, t0, then, *_ = old.arrays(since, until=np.datetime64(until))
+        _, t1, now, *_ = new.arrays(rule.since)
+        a, b = by_month(then, t0), by_month(now, t1)
+        print(f"  {key}  {since[:7]} to {until[:7]}   {a.mean:+6.2f}  t {a.t:+.2f}  ({len(then)})     {b.mean:+6.2f}  t {b.t:+.2f}  ({len(now)})")
+    return 0
+
+
 def check() -> int:
     """What the data holds. No returns."""
     for rule in RULES.values():
@@ -720,6 +744,7 @@ def main() -> int:
     p.add_argument("--check", action="store_true")
     p.add_argument("--run", action="store_true")
     p.add_argument("--confirm", metavar="RULE", choices=sorted(RULES))
+    p.add_argument("--control", action="store_true")
     p.add_argument("--seconds", type=float, default=50)
     p.add_argument("--only", type=lambda x: set(x.split(",")), default=set(), metavar="SYM,SYM")
     a = p.parse_args()
@@ -733,6 +758,8 @@ def main() -> int:
         return run()
     if a.confirm:
         return confirm(a.confirm)
+    if a.control:
+        return control()
     return 0
 
 

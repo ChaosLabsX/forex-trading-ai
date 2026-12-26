@@ -1,0 +1,8 @@
+scripts/anomaly_screen.py --control   (after --run; the authors' own years, so nothing here can pass a rule)
+before costs, bp a trade      the authors' years                since
+  R2  2016-01 to 2018-12    +5.44  t +3.96  (762)      +2.81  t +2.51  (2060)
+  R3  2010-11 to 2019-12    +2.20  t +4.15  (4730)      +0.91  t +1.64  (3621)
+  R4  2010-11 to 2019-12    +1.23  t +2.93  (4463)      -0.01  t -0.04  (3614)
+  R5  2010-11 to 2019-12    +0.94  t +3.81  (7073)      +0.09  t +0.24  (5434)
+  R6  2015-01 to 2020-05    +2.31  t +1.49  (3737)      +0.05  t +0.16  (12022)
+  R7  2017-01 to 2022-02   +18.42  t +4.62  (1124)      +7.47  t +3.81  (1752)
