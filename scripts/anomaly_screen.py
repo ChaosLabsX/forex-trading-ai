@@ -161,7 +161,7 @@ class Market:
     triple_day: int = 4       # weekday charged three nights; 4 = Friday, -1 = none
     commission: float = 0.0   # bp a round trip
     spread: dict = field(default_factory=dict)  # server hour -> bp
-    sessions: list = field(default_factory=list)
+    v: np.ndarray | None = None  # ticks in the bar
 
     def spread_at(self, i: int) -> float:
         hour = int(self.t[min(i, len(self.t) - 1)] // HOUR % 24)
@@ -488,7 +488,7 @@ def judge(rule: Rule, trades: Trades, since: str | None = None) -> Verdict:
 
 # --- data ------------------------------------------------------------------
 
-def load(symbol: str, timeframe: str = "H1") -> Market | None:
+def load(symbol: str, timeframe: str = "H1", spreads_in: str = "spreads") -> Market | None:
     path = DATA / timeframe.lower() / f"{symbol}.npz"
     if not path.exists():
         return None
@@ -512,7 +512,7 @@ def load(symbol: str, timeframe: str = "H1") -> Market | None:
         quoted_in_profit_currency=bool(z["swap_in_profit_ccy"]) if "swap_in_profit_ccy" in z else True)
     if not known:
         raise SystemExit(f"{symbol}: this swap quote cannot be priced")
-    measured = DATA / "spreads" / f"{symbol}.json"
+    measured = DATA / spreads_in / f"{symbol}.json"
     if not measured.exists():
         raise SystemExit(f"{symbol}: no measured spread - run --spreads first")
     spreads = json.loads(measured.read_text(encoding="utf-8"))
@@ -523,6 +523,7 @@ def load(symbol: str, timeframe: str = "H1") -> Market | None:
         triple_day=int(z["triple_day"]),
         commission=commission_for(path_name) / (value * price) * BP,
         spread={int(h): float(v) for h, v in spreads.items()},
+        v=r["tick_volume"].astype(float),
     )
 
 
@@ -543,17 +544,22 @@ def hours_needed(symbol: str) -> list[int]:
 
 
 def fetch(limit_seconds: float, only: set[str]) -> None:
-    """Bars from the local terminal. Reads only. A market it has never shown
-    takes minutes, one at a time per connection: run several with --only."""
+    want = {("H1", s) for r in RULES.values() if r.key != "R6" for s in r.markets + r.held_back}
+    want |= {("M30", s) for s in RULES["R6"].markets + RULES["R6"].held_back}
+    download({w for w in want if not only or w[1] in only}, limit_seconds)
+
+
+def download(want: set[tuple[str, str]], limit_seconds: float) -> None:
+    """Bars from the local terminal, (timeframe, symbol) each. Reads only. A
+    market it has never shown takes minutes, one at a time per connection: run
+    several with --only."""
     import MetaTrader5 as mt5
 
     from engine.config import Settings
     from engine.plugins.brokers.mt5_broker import MT5BrokerAdapter
 
     MT5BrokerAdapter(Settings()).connect()
-    want = {("H1", s) for r in RULES.values() if r.key != "R6" for s in r.markets + r.held_back}
-    want |= {("M30", s) for s in RULES["R6"].markets + RULES["R6"].held_back}
-    want = {w for w in want if (not only or w[1] in only) and not (DATA / w[0].lower() / f"{w[1]}.npz").exists()}
+    want = {w for w in want if not (DATA / w[0].lower() / f"{w[1]}.npz").exists()}
     frames = {"H1": mt5.TIMEFRAME_H1, "M30": mt5.TIMEFRAME_M30}
     for _, s in want:
         mt5.symbol_select(s, True)
@@ -587,18 +593,22 @@ def fetch(limit_seconds: float, only: set[str]) -> None:
 
 
 def fetch_spreads(limit_seconds: float, only: set[str]) -> None:
-    """The median spread in the first minutes of each hour a rule trades at,
-    from real ticks on the 12 ordinary weekdays before Christmas week."""
+    symbols = {s for r in RULES.values() for s in r.markets + r.held_back}
+    measure_spreads({s: hours_needed(s) for s in symbols if not only or s in only}, limit_seconds)
+
+
+def measure_spreads(wanted: dict[str, list[int]], limit_seconds: float, into: str = "spreads") -> None:
+    """The median spread in the first minutes of each of a market's server
+    hours, from real ticks on the 12 ordinary weekdays before Christmas week."""
     import MetaTrader5 as mt5
 
     from engine.config import Settings
     from engine.plugins.brokers.mt5_broker import MT5BrokerAdapter
 
     MT5BrokerAdapter(Settings()).connect()
-    folder = DATA / "spreads"  # a file a market, so several can be measured at once
+    folder = DATA / into  # a file a market, so several can be measured at once
     folder.mkdir(parents=True, exist_ok=True)
-    symbols = sorted(s for s in {s for r in RULES.values() for s in r.markets + r.held_back}
-                     if (not only or s in only) and not (folder / f"{s}.json").exists())
+    symbols = sorted(s for s in wanted if not (folder / f"{s}.json").exists())
     days, d = [], date(2026, 12, 18)
     while len(days) < 12:
         if d.weekday() < 5:
@@ -611,7 +621,7 @@ def fetch_spreads(limit_seconds: float, only: set[str]) -> None:
             break
         mt5.symbol_select(s, True)
         found = {}
-        for hour in hours_needed(s):
+        for hour in wanted[s]:
             medians = []
             for d in days:
                 begins = int(np.datetime64(d).astype("datetime64[s]").astype(int)) + hour * HOUR

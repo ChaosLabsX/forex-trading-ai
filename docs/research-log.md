@@ -54,6 +54,79 @@ before it, 2015-2026 out of sample - failed on 2026-12-08:
 - it lifted the strategy ~0.06R a trade, in both halves;
 - but only to break-even (next).
 
+## 2026-12-26 - Pre-registered: the noise area, a published day-trading system on stock indices
+
+Written and committed before any return for it was computed, and after the
+eight effects below had failed.
+
+**Why one more, and why this one.** The eight failed mostly on cost: a night's
+financing, or a commission larger than the effect. So the question became what
+this broker lets one trade almost for free, and the answer is a stock index
+bought and sold the same day: no commission, no night, a spread of 0.001 to
+0.012 of a day's range (the live strategy pays 0.075R a trade). One published
+system is built for exactly that and states every rule: Zarattini, Aziz &
+Barbon, "Beat the Market: An Effective Intraday Momentum Strategy for S&P500
+ETF (SPY)" (Swiss Finance Institute paper 24-97, first version 10 May 2024;
+read in the version of September 2025).
+
+**The rules, theirs** (`scripts/noise_area_test.py`; section 3 of the paper):
+
+- The band at each half hour of the session: the average distance from the
+  open at that time of day over the last 14 sessions, drawn above the higher
+  of today's open and yesterday's close, and below the lower of the two.
+- On every half hour from the first: long if price is above the band AND above
+  the day's volume-weighted average price, short if below both, otherwise flat.
+  Always flat at the close. Filled at the next bar's open.
+- **Ours, one addition:** a stop one daily ATR(14) from the entry, because the
+  engine and the account's daily cap need one. It also sets the size and the
+  unit: 1R = one daily ATR, which does what their volatility scaling does. It
+  was chosen once, for fit, and no other value has been tried.
+- **Ours, by necessity:** half-hour bars where they used one-minute ones, and
+  ticks for volume. The bars go back to mid-2018 (HK50 2015, AUS200 2025).
+
+Main markets: US500, USTEC, US30, DE40, UK100, JP225, HK50, AUS200, each in its
+own exchange's hours. Held back: US2000, F40, STOXX50, ES35, IT40, NETH25,
+SWI20. Ends 2026-12-24. Costs: the median spread of each hour of the session.
+
+**What I already know, so nobody mistakes this for blind.**
+
+- Their SPY sample ends April 2024: 19.6% a year, Sharpe 1.33. They keep a
+  table since: about +18% from May 2024 to August 2025. September 2025 on is
+  unknown to me.
+- They say the same rules made money on 31 of 33 futures markets from 2007 to
+  September 2024, all 12 stock indices among them, at an average Sharpe near
+  0.7 for the indices. What costs that table charges is not stated.
+- Against it: its cousin R6 (the last half hour follows the day) has been dead
+  since 2020 on these same markets, below. A 2026 study of 14 other intraday
+  momentum rules on Nasdaq futures found none tradeable (arXiv 2605.04004); this
+  rule was not among them.
+
+**First, is it their system?** On US500, August 2018 to April 2024, this code's
+months must correlate at least 0.8 with their published ones. If not, the test
+is void and nothing below is read.
+
+**Then the test, run once.** By trade, in R, net, counting each calendar month
+as one observation:
+
+1. all years, eight markets: above zero with p < 0.05 / 9 - nine ideas were
+   tried today, and this pays for all of them;
+2. both chronological halves positive;
+3. positive with every cost half as high again;
+4. positive since the rules were published (13 May 2024 on);
+5. since then on its own: p < 0.05.
+
+**What follows.** Failing any of 1-4 ends it: no other band, lookback, stop,
+hour or list of markets. Passing 1-4 earns one look at the held-back markets,
+which must be above zero with p < 0.05, and positive since publication. Then it
+is written as a strategy and starts on the demo. `screens.yaml` says `passed` -
+without which nothing here can ever be called READY - only if 5 holds as well:
+every effect below looked fine until its paper came out.
+
+**This is the last idea tested today**, whatever it returns. Trying things
+until one passes is how a false one gets through.
+
+**Prediction.** Their system: 85%. Tests 1-4: 40%. All five: 25%.
+
 ## 2026-12-26 - Pre-registered: eight published effects, each tested once on the years after its paper
 
 Written and committed before any return for it was computed.
