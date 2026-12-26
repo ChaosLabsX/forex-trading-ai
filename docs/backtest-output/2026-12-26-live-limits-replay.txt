@@ -1,0 +1,10 @@
+london_breakout_v1: 6467 trades on 16 pairs, 2010-12 to 2026-12, -0.082R each after costs
+    commission under 8% of the risk   5540 trades (86%; 62% of this year's)  -0.061R each  64% of all that was lost
+    8% or more                         927 trades (14%; 38% of this year's)  -0.205R each  36% of all that was lost
+
+a year from $585, started in each of 180 months (2011-01 to 2025-12)
+                                                     trades   middle result      nineteen in twenty fall in    years up   worst day (middle, worst)   hit the $200
+  the rules until 2026-12-26                            278       -335 (-57%)       -521 to   +132              6%      -12.1%   -14.6%              0%
+  + 3% a day, checked before each trade; $200 in all    138       -134 (-23%)       -135 to    +57              9%       -3.3%    -3.7%             71%
+  + no trade whose commission is 8% of its risk         150       -133 (-23%)       -135 to   +120             17%       -3.2%    -3.4%             63%
+  + the seven pairs at 0.75% like the rest              257        -73 (-12%)       -134 to    +97             17%       -2.6%    -3.0%             22%

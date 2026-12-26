@@ -9,7 +9,7 @@ from engine.core.interfaces.risk import RiskEngine
 from engine.core.models import (
     AccountState, ApprovedOrder, Direction, Position, PositionStatus, RiskDecision, Signal,
 )
-from engine.sizing import size_position, smallest_placeable_lots
+from engine.sizing import commission_share, size_position, smallest_placeable_lots
 
 logger = logging.getLogger("engine.risk")
 
@@ -41,7 +41,8 @@ class DefaultRiskEngine(RiskEngine):
     nothing else; with 5-7% a trade and two positions allowed, that let 15.41%
     go on a "3%" day (2026-12-17). The same room is bounded by the live loss
     budget (Settings.live_loss_budget_usd) - the total the live account may
-    lose while it trades on live_override.
+    lose while it trades on live_override. And a live trade whose commission is
+    too large a part of its risk is not taken (Settings.live_max_commission_pct).
 
     Then sizing, which depends on TEST_MODE:
       * TEST_MODE=true  -> the broker's minimum volume for that symbol, for the
@@ -280,6 +281,15 @@ class DefaultRiskEngine(RiskEngine):
             return RiskDecision(approved=False, reason="could not read contract specs - refusing to size blind")
         if limits is None:
             return RiskDecision(approved=False, reason=f"broker knows no symbol {signal.symbol}")
+
+        dear = self._settings.live_max_commission_pct
+        share = commission_share(signal.entry_price, signal.stop_loss, limits) * 100
+        if 0 < dear <= share:
+            return RiskDecision(
+                approved=False,
+                reason=f"commission would be {share:.1f}% of what this trade risks (limit {dear:g}%) - "
+                       "the stop is too tight for the fee",
+            )
 
         # THE ACCOUNT'S OWN MONEY. Equity also holds broker credit and floating
         # profit; neither is the owner's to lose. The live account's logged

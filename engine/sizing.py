@@ -24,6 +24,7 @@ class SymbolLimits:
     volume_max: float
     volume_step: float
     value_per_price_per_lot: float  # account currency per 1.0 price move, 1.0 lot
+    commission_per_lot: float = 0.0  # account currency, in and out together
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,13 @@ def _decimals(step: float) -> int:
     is exactly representable rather than 0.30000000000000004."""
     text = f"{step:.10f}".rstrip("0")
     return len(text.split(".")[1]) if "." in text else 0
+
+
+def commission_share(entry_price: float, stop_loss: float, limits: SymbolLimits) -> float:
+    """The commission as a share of what the trade risks. Both grow with the
+    lots, so the size cancels out: only the stop distance matters."""
+    at_risk = abs(entry_price - stop_loss) * limits.value_per_price_per_lot
+    return limits.commission_per_lot / at_risk if at_risk > 0 else 0.0
 
 
 def smallest_placeable_lots(limits: SymbolLimits) -> SizingResult:

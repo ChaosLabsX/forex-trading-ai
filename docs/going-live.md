@@ -103,13 +103,14 @@ raised from 2% on 2026-11-19), so a bad row can never become an outsized bet.
 
 ## Loss limits (since 2026-12-26)
 
-Three limits stand between a setting and the account. All are live-only and
+Four limits stand between a setting and the account. All are live-only and
 all are in `.env.live` if you want to change them (defaults shown).
 
 | Limit | Default | What it does |
 |---|---|---|
 | `MAX_DAILY_LOSS_PCT` | 3.0 | A **budget, checked before a trade is sized**: lost today + risk still open + this trade's risk must fit in 3% of the smaller of balance and equity. A trade that does not fit is sized down to what is left. |
 | `LIVE_LOSS_BUDGET_USD` | 200 | Total realised loss since go-live + open risk. At the limit nothing new opens; raise the number to continue. |
+| `LIVE_MAX_COMMISSION_PCT` | 8 | A trade whose commission is this share of its risk, or more, is not taken: the stop is too tight for a fixed fee. Over 16 years those trades lost three times as much each as the rest; in 2026 they are 38% of all trades. 0 switches it off. |
 | `MAX_CONCURRENT_TRADES` | 2 | As before. |
 
 **What that means for the per-pair risk above.** A pair set to 5-7% is sized
@@ -118,6 +119,13 @@ if something is already open or lost that day. The 0.75% pairs are untouched.
 To risk more than 3% on one trade, raise `MAX_DAILY_LOSS_PCT` deliberately;
 the engine will no longer do it by accident. Every refusal and every
 size-down is written to `signals.risk_reason` and sent to Telegram.
+
+**What to expect with them on.** `scripts/replay_limits.py` runs 16 years of
+`london_breakout_v1` trades through these limits on this account. The middle year
+loses about $133 of $585 - under the rules before 2026-12-26 it was $335 - and
+five years in six lose. In 63% of years the $200 budget is what stops it. With
+the seven pairs at 0.75% like the rest the middle year loses $73, and 22% of
+years reach the budget. Run it before changing any limit.
 
 ## Adding another strategy to live
 

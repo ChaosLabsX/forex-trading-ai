@@ -1865,6 +1865,7 @@ class EngineLoop:
             f"max risk {s.max_risk_pct:g}%/trade",
             f"daily budget {s.max_daily_loss_pct:g}%" if s.max_daily_loss_pct > 0 else "daily budget OFF",
             f"loss budget ${s.live_loss_budget_usd:,.0f}" if s.live_loss_budget_usd > 0 else "loss budget OFF",
+            f"commission under {s.live_max_commission_pct:g}% of risk" if s.live_max_commission_pct > 0 else "commission limit OFF",
         ]
         lines = ["limits: " + "  ·  ".join(bits)]
         for name in sorted(gate.eligible):

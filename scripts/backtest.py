@@ -61,7 +61,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from engine.config import Settings
 from engine.core.interfaces.strategy import StrategyContext, StrategyPlugin
 from engine.core.models import AccountState, Direction, Position, PositionStatus, Tick, Timeframe
-from engine.plugins.brokers.mt5_broker import MT5BrokerAdapter
+from engine.plugins.brokers.mt5_broker import COMMISSION_PER_LOT_ROUNDTURN, MT5BrokerAdapter, commission_for
 from engine.plugins.brokers.mt5_time import (
     ServerTimeUnavailable, follows_ny_close, new_york_is_dst, ny_close_offset_seconds,
 )
@@ -97,23 +97,6 @@ SWAP_PCT_OF_CURRENT_PRICE, SWAP_PCT_OF_OPEN_PRICE = 5, 6
 # A year counts as real intraday history at this share of the densest year's
 # bars per day - see first_intraday_index.
 DENSE_YEAR_SHARE = 2 / 3
-
-# IC Markets "Raw Spread" charges commission separately from the (near-zero)
-# spread: ~$3.50 per lot per side, i.e. ~$7 round-turn per 1.0 lot. Override
-# here if your account's schedule differs. Expressed per 1.0 lot; the R-cost it
-# produces is lot-size-independent (see _cost_in_r), so this stays valid no
-# matter what lot the live risk engine actually sizes.
-COMMISSION_PER_LOT_ROUNDTURN = 7.0
-# ...and only on these. Measured from 2,060 of the demo account's own deals
-# (2026-11-13): $3.50 a lot a side on every FX pair and metal, $0.00 on every
-# index, energy and crypto deal. Charging $7 a lot everywhere made a small-
-# contract index cost most of its own risk. Matched against symbol_info().path.
-COMMISSIONED_PATHS = ("Forex\\", "Commodities\\Metal")
-
-
-def commission_for(path: str) -> float:
-    """Round-turn commission per 1.0 lot for a symbol, from its broker group."""
-    return COMMISSION_PER_LOT_ROUNDTURN if path.startswith(COMMISSIONED_PATHS) else 0.0
 
 PLACEHOLDER_ACCOUNT = AccountState(
     balance=10_000.0,
@@ -174,6 +157,7 @@ class TradeOutcome:
     # the demo lab's fee records measure, so the 2026-11-03 cost hypothesis is
     # tested on the same footing it was found on.
     commission_r: float = 0.0
+    exit_time: object = None  # the bar it ended in
     # Overnight financing over the nights the trade was held, in R, signed
     # (negative = paid). Already inside net_r.
     swap_r: float = 0.0
@@ -646,10 +630,12 @@ def run_backtest_for_symbol(
                                  signal.take_profit, PositionStatus.OPEN, entry_bar.time)
         open_until = i + managed.bars_held  # the bar the managed trade ends on (bars_held counts the entry bar)
 
+        def exit_bar(sim: SimResult):
+            return future[sim.bars_held - 1] if sim.bars_held else entry_bar
+
         def financing(sim: SimResult) -> float:
-            exit_bar = future[sim.bars_held - 1] if sim.bars_held else entry_bar
             return swap_in_r(costs, signal.direction, entry_fill, risk_price,
-                             nights_held(entry_bar.time, exit_bar.time))
+                             nights_held(entry_bar.time, exit_bar(sim).time))
 
         cost_r = cost_in_r(costs, risk_price)
         commission_r = commission_in_r(costs, risk_price)
@@ -670,6 +656,7 @@ def run_backtest_for_symbol(
                 fixed_result=fixed.result,
                 fixed_gross_r=fixed.gross_r,
                 commission_r=commission_r,
+                exit_time=exit_bar(managed).time,
                 swap_r=swap_r,
                 fixed_swap_r=financing(fixed),
             )

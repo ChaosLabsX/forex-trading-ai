@@ -109,6 +109,15 @@ class Settings(BaseSettings):
     # (LIVE_LOSS_BUDGET_USD) to go on - a decision, not a drift. 0 or less
     # switches the limit off.
     live_loss_budget_usd: float = 200.0
+    # Refuse a live trade whose commission is this share of what it risks, or
+    # more, in %. The fee is fixed per lot, so the tighter the stop the more of
+    # the trade it is. Over 16 years of london_breakout_v1, trades at 8% or
+    # more lost 0.18R to 0.33R each against 0.06R for the rest, in both halves
+    # (research-log 2026-12-26). It makes no trade win; it leaves out the ones
+    # the fee has all but decided. 8 was written down on 2026-11-03, before
+    # either figure was measured, and no other value was tried. Live only: the
+    # lab records every signal. 0 switches it off.
+    live_max_commission_pct: float = 8.0
 
     # Refuse a signal whose bar closed longer ago than this. The strategies
     # price their stop and target from a bar's close and the backtest fills at

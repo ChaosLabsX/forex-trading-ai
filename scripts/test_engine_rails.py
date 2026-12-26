@@ -262,8 +262,8 @@ def main() -> int:
     passed.append(check("after the restart the engine is STILL paused (it used to resume)", loop._paused, True))
     passed.append(check("...and ENGINE STARTED says so", any("PAUSED - kept from before the restart" in m for m in sent), True))
     passed.append(check("...and states the limits in force on a live account",
-                        any("limits: cap 2 open  ·  max risk 7%/trade  ·  daily budget 3%  ·  loss budget $200" in m
-                            for m in sent), True))
+                        any("limits: cap 2 open  ·  max risk 7%/trade  ·  daily budget 3%  ·  loss budget $200"
+                            "  ·  commission under 8% of risk" in m for m in sent), True))
     loop._refresh_market_data_and_evaluate()
     passed.append(check("...and still opens nothing", broker.orders, 0))
     supabase.pending.append({"id": 2, "command_type": "resume", "status": "pending"})

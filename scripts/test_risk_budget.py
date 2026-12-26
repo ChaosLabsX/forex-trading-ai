@@ -15,7 +15,8 @@ it and nothing else. With per-pair risk at 5-7% and two positions allowed:
 The cap is now a budget: lost today + risk still open + this trade's risk must
 fit inside it, and a trade that does not fit is sized down to what is left.
 The same room is bounded by Settings.live_loss_budget_usd, the total the live
-account may lose since go-live.
+account may lose since go-live. And a live trade whose commission is 8% of its
+risk or more is not taken (Settings.live_max_commission_pct).
 
 Drives the real DefaultRiskEngine directly, and the real candle pass
 (EngineLoop._refresh_market_data_and_evaluate) against a fake broker and a fake
@@ -27,10 +28,14 @@ import logging
 import random
 import sys
 import types
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import backtest as bt                                                               # noqa: E402
 
 from engine.config import Settings                                                  # noqa: E402
 from engine.core.interfaces.strategy import StrategyEvaluation                      # noqa: E402
@@ -39,9 +44,10 @@ from engine.core.models import (                                                
 )
 from engine.gating import AccountInfo, Gate                                         # noqa: E402
 from engine.loop import EngineLoop                                                  # noqa: E402
+from engine.plugins.brokers import mt5_broker                                       # noqa: E402
 from engine.plugins.execution.default_execution_engine import DefaultExecutionEngine  # noqa: E402
 from engine.plugins.risk.default_risk_engine import DefaultRiskEngine               # noqa: E402
-from engine.sizing import SymbolLimits                                              # noqa: E402
+from engine.sizing import SymbolLimits, commission_share                            # noqa: E402
 
 UTC = timezone.utc
 VALUE = 100_000.0   # account currency per 1.0 of price, per lot
@@ -69,8 +75,9 @@ def live_settings(**over) -> Settings:
 class Broker:
     """Just what sizing asks a broker: contract specs, margin, the live price."""
 
-    def __init__(self, live_price=None):
+    def __init__(self, live_price=None, limits=LIMITS):
         self.live_price = live_price
+        self.limits = limits
 
     def clock_is_provisional(self):
         return False
@@ -79,7 +86,7 @@ class Broker:
         return None
 
     def get_symbol_limits(self, symbol):
-        return LIMITS
+        return self.limits
 
     def calc_margin(self, symbol, direction, lots, price):
         return 1.0
@@ -287,6 +294,34 @@ def main() -> int:
     passed.append(check("budget switched off (0): an unread record no longer matters", (ok, lots), (True, 0.07)))
     ok, lots, _ = decide(live_settings(max_daily_loss_pct=0, live_loss_budget_usd=0), state(open_risk=None), risk_pct=7.0)
     passed.append(check("both limits off: sizing exactly as before the change (7% = 0.70 lots)", (ok, lots), (True, 0.70)))
+
+    print("\na trade the commission has all but decided is not taken")
+    fx = Broker(limits=replace(LIMITS, commission_per_lot=7.0))
+    nine, eight = long_signal(stop_distance=0.0009), long_signal(stop_distance=0.0008)
+    ok, lots, _ = decide(s, state(), risk_pct=0.75, signal=nine, broker=fx)
+    passed.append(check("$7 a lot on a 9-pip stop is 7.8% of the risk: taken, sized as ever", (ok, lots), (True, 0.08)))
+    ok, lots, reason = decide(s, state(), risk_pct=0.75, signal=eight, broker=fx)
+    passed.append(check("on an 8-pip stop it is 8.8%: refused, and the message says why", (ok, lots, reason),
+                        (False, None, "commission would be 8.8% of what this trade risks (limit 8%) - the stop is too tight for the fee")))
+    ok, lots, _ = decide(s, state(), risk_pct=0.75, signal=eight)
+    passed.append(check("an index pays none, so its stop may be as tight", (ok, lots), (True, 0.09)))
+    ok, lots, _ = decide(live_settings(live_max_commission_pct=0), state(), risk_pct=0.75, signal=eight, broker=fx)
+    passed.append(check("set to 0 it is off", (ok, lots), (True, 0.09)))
+    ok, lots, _ = decide(live_settings(test_mode=True, live_trading_enabled=False), state(), signal=eight, broker=fx)
+    passed.append(check("the lab still takes every trade", (ok, lots), (True, 0.01)))
+    costs = bt.SymbolCosts(0.0, VALUE, 0.0, 0.00001, True, commission_per_lot=7.0)
+    passed.append(check("it is the figure the backtest split its 16 years by",
+                        round(commission_share(1.1000, 1.0992, fx.limits), 9), round(bt.commission_in_r(costs, 0.0008), 9)))
+    told = {}
+    info = mt5_broker.mt5.symbol_info
+    try:
+        for path in ("Forex\\Majors\\EURUSD", "Indices\\Indices Spot\\US500"):
+            mt5_broker.mt5.symbol_info = lambda _, path=path: types.SimpleNamespace(
+                path=path, trade_tick_size=0.00001, point=0.00001, trade_tick_value=1.0, volume_min=0.01, volume_max=1.0, volume_step=0.01)
+            told[path.split("\\")[0]] = mt5_broker.MT5BrokerAdapter.get_symbol_limits(None, "X").commission_per_lot
+    finally:
+        mt5_broker.mt5.symbol_info = info
+    passed.append(check("the real broker plugin says $7 for a currency and nothing for an index", told, {"Forex": 7.0, "Indices": 0.0}))
 
     print("\nthe lab is never touched")
     lab = live_settings(live_trading_enabled=False)

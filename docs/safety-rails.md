@@ -35,6 +35,7 @@ is **not a safety guard** - on a live account `TEST_MODE=true` is the
 | Max daily loss % (`Settings.max_daily_loss_pct`, 3.0) - realised losses, checked at each new signal | account-wide | **live only** |
 | Daily risk **budget** (the same 3%): lost today + risk still open + this trade's risk must fit; a trade that does not is sized down | account-wide, every position on the account | **live only** |
 | Live loss budget (`Settings.live_loss_budget_usd`, $200): total lost since go-live + open risk | account-wide | **live only** |
+| Commission limit (`Settings.live_max_commission_pct`, 8): no trade whose commission is that share of its risk or more | per signal | **live only** |
 | Stale signal (`Settings.max_signal_age_seconds`, 300): a bar's signal is traded within 5 minutes of its close or not at all | per signal | both accounts (a clock rule) |
 
 The two LOSS breakers are gated on `Settings.live_trading_enabled` - the
@@ -691,6 +692,12 @@ under "Known, deliberate gaps".
   limit the engine opens nothing and the refusal says to raise
   `LIVE_LOSS_BUDGET_USD` in `.env.live`. If the live record cannot be read the
   answer is "no trade", never "no limit".
+- **Nothing asked whether a trade was worth its fee.** The commission is $7 a lot
+  however tight the stop, and on 31 of live's first 74 trades it was 8% of the
+  risk or more. Over 16 years such trades lost 0.18R to 0.33R each, the rest
+  0.06R. `live_max_commission_pct` refuses them on live, with the share in the
+  reason; the lab still records every signal. The fee lives in
+  `mt5_broker.commission_for`, and the backtest charges from the same line.
 - **Pause was a flag in memory.** Pause, pull, restart - the documented deploy
   - dropped it at the restart, as did a crash or a Windows reboot. It is now
   kept in `logs/pause-<account>.json` (gitignored, like the clock cache) and

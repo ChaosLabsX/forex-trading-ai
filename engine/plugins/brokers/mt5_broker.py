@@ -27,6 +27,20 @@ _ORDER_TYPE = {
 }
 
 
+# What IC Markets "Raw Spread" charges on top of the spread. MT5 states it only
+# on a finished deal, so it is written down here: $3.50 a lot a side on every FX
+# pair and metal, nothing on indices, energies and crypto - measured from 2,060
+# of the demo account's own deals (2026-11-13), and the same on live. Matched
+# against symbol_info().path. The backtest charges trades from this too.
+COMMISSION_PER_LOT_ROUNDTURN = 7.0
+COMMISSIONED_PATHS = ("Forex\\", "Commodities\\Metal")
+
+
+def commission_for(path: str) -> float:
+    """Round-turn commission per 1.0 lot for a symbol, from its broker group."""
+    return COMMISSION_PER_LOT_ROUNDTURN if path.startswith(COMMISSIONED_PATHS) else 0.0
+
+
 class MT5ConnectionError(RuntimeError):
     pass
 
@@ -581,6 +595,7 @@ class MT5BrokerAdapter(BrokerAdapter):
             volume_max=float(info.volume_max),
             volume_step=float(info.volume_step),
             value_per_price_per_lot=float(info.trade_tick_value / tick_size),
+            commission_per_lot=commission_for(info.path),
         )
 
     def calc_margin(self, symbol: str, direction: Direction, lots: float, price: float) -> float | None:
