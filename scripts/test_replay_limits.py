@@ -35,7 +35,7 @@ def trade(symbol: str, day: int, hour: int, hours: int, net: float, commission: 
 
 
 def year(trades, engine=None, per_pair=None) -> tuple:
-    y = r.replay(trades, LIMITS, engine or r.DefaultRiskEngine(r.live()), r.PER_PAIR if per_pair is None else per_pair)
+    y = r.replay(trades, LIMITS, engine or r.DefaultRiskEngine(r.live()), r.by_pair(r.PER_PAIR if per_pair is None else per_pair))
     return y.trades, round(y.result, 2), round(y.worst_day, 2), y.stopped
 
 
@@ -56,7 +56,7 @@ def main() -> int:
     check("$10 left of the $200: sized to it, and nothing after", year([trade("USDCAD", d, 0, 1, -1.0) for d in range(3)]), (1, -10.0, -1.67, True))
     r.LOST_SO_FAR = -66.0
     dear = {s: r.SymbolLimits(0.01, 100.0, 0.01, 100_000.0, commission_per_lot=9.0) for s in LIMITS}
-    got = r.replay([trade("USDCAD", 0, 0, 1, -1.0)], dear, r.DefaultRiskEngine(r.live()), {})
+    got = r.replay([trade("USDCAD", 0, 0, 1, -1.0)], dear, r.DefaultRiskEngine(r.live()), r.by_pair({}))
     check("a commission of 9% of the risk: not taken", got.trades, 0)
     print(f"\n{sum(RESULTS)}/{len(RESULTS)} checks passed")
     return 0 if all(RESULTS) else 1

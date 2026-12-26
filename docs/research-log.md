@@ -60,6 +60,72 @@ before it, 2015-2026 out of sample - failed on 2026-12-08:
 - it lifted the strategy ~0.06R a trade, in both halves;
 - but only to break-even (next).
 
+## 2026-12-27 - Pre-registered: can a pair's past set the risk of its next trade?
+
+Written and committed before any of the three rules below had seen a real
+result. The question is the owner's: let the system set each pair's risk itself,
+more the more the pair wins, less the more it loses.
+
+**Not a search for an edge.** No rule here picks a trade, and nothing here can
+make a strategy READY. It decides how the risk is divided between trades that are
+taken anyway.
+
+**Three ways to say what the next trade will make**, each from trades that had
+ended before it opened:
+
+| Rule | What it reads |
+|---|---|
+| `last 20` | The owner's, taken literally: how many of the pair's last 20 trades won, turned into R at the average win and the average other result so far. |
+| `record` | Every trade the pair has closed, by what it made. Three years old counts half. It starts from the average of all pairs, and the pair's own record takes over as it grows: at about 500 trades the two weigh the same (`engine/pair_risk.py`). |
+| `each trade` | The learned filter of 2026-12-08: the same nine facts, model, penalty and yearly refit, now on the repaired backtest, with the pair's record as a tenth fact. |
+
+**One line turns all three into a stake.** 0.40% of the account for a trade
+expected to make -0.10R or worse, 0.75% at break-even or better, straight in
+between. 0.40% is the least that still buys the smallest lot on 94% of this
+account's trades (0.25%: 70%). 0.75% is the risk already set for the strategy.
+
+**More than 0.75% has to be proven**: at least 100 trades on the pair, and an
+average whose 95% range is entirely above zero. Then the most it may risk is a
+quarter of what Kelly's formula stakes on the low end of that range, never above
+3%. Reported on its own, and dropped if the trades it raised lost on average.
+
+Every number in this was set once, by reasoning: that pairs truly differ by about
+0.05R (roughly what their costs differ by), three years, -0.10R, a hundred
+trades. None will be changed after the run.
+
+**The test, run once** (`scripts/pair_risk_test.py`). The 5,540 trades of
+`london_breakout_v1` that live would take (commission under 8% of the risk),
+judged from the first January with 1,000 trades behind it.
+
+- Measured: R made per unit of risk, less what the same risk spread evenly makes.
+  Betting less is not knowing something, so it earns nothing here.
+- Pass: the range is above zero, drawing whole months again and holding all three
+  rules to 5% together (98.3% each), and both halves are positive.
+- **Built: the rule that passes with the largest gain. If none passes, `record`**,
+  because per-pair risk was asked for and it is the one a lucky streak cannot
+  move far. Then the log says plainly that a pair's past did not predict.
+- Also printed, for the money and not for the verdict: a year on the live account
+  under each, next to today's hand-set risks and to 0.40% and 0.75% on every
+  trade.
+
+**Checked first, without the real order of results.** 30 of 30 checks on made-up
+trades (`scripts/test_pair_risk.py`). With the results dealt out at random, luck
+passes one of the three in 2.1% of 240 tries. `record` then averages -0.0012R
+rather than zero, since luck a pair has had is luck no longer in its pot; its bar
+is that much higher.
+
+**Known beforehand.** These trades make -0.061R each. The learned filter gained
+about 0.06R on the trades it kept, on the old, faulty backtest. Each pair's
+16-year result was printed on 26 December (`docs/backtest-output/`); no number
+above was set from it.
+
+**Prediction.** `last 20` fails (90%), within 0.005R of zero. `record` fails
+(85%), between zero and +0.005R: what differs between pairs is mostly cost, and
+the 8% limit has already taken the worst of that. `each trade` gains 0.005R to
+0.015R and fails (65%). No pair ever proves itself. In money, `record` loses about
+$50 in the middle year against $73 at 0.75% on every trade, nearly all of it from
+staking less.
+
 ## 2026-12-26 - What the new live limits are worth, and a limit on the fee
 
 Not a search for an edge: nothing here picks a direction. `london_breakout_v1`

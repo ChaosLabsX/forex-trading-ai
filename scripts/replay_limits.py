@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -38,6 +39,11 @@ FOLDER = ROOT / "data" / "replay"
 CAPITAL, LOST_SO_FAR = 585.0, -66.0  # the live account, 2026-12-23
 PER_PAIR = {"USDCAD": 7.0, "NZDUSD": 6.0, "USDCHF": 6.0, "USDJPY": 6.0, "GBPJPY": 5.0, "EURJPY": 5.0, "CHFJPY": 5.0}  # migration 0018
 BASE = 0.75
+RiskOf = Callable[["Trade"], float]  # what a trade asks to risk, in % of the account
+
+
+def by_pair(rows: dict[str, float]) -> RiskOf:
+    return lambda t: rows.get(t.symbol, BASE)
 
 
 # --- the trades ------------------------------------------------------------
@@ -130,7 +136,7 @@ class Year:
     stopped: bool        # by the loss budget
 
 
-def replay(trades: list[Trade], limits: dict, engine: DefaultRiskEngine, per_pair: dict) -> Year:
+def replay(trades: list[Trade], limits: dict, engine: DefaultRiskEngine, risk_of: RiskOf) -> Year:
     broker = StandIn(limits)
     balance, total, count, day, today, streak = CAPITAL, 0.0, 0, None, 0.0, 0
     morning, worst, stopped = CAPITAL, 0.0, False
@@ -163,7 +169,7 @@ def replay(trades: list[Trade], limits: dict, engine: DefaultRiskEngine, per_pai
             Signal(STRATEGY, t.symbol, side, Timeframe.H1, t.entry, t.stop, None, ""),
             AccountState(balance=balance, equity=balance, margin_used=0.0, open_positions_count=len(still_open), daily_pnl=today,
                          consecutive_stop_losses_today=streak, open_risk=sum(r for _, r, _ in still_open), lifetime_pnl=LOST_SO_FAR + total),
-            [p for *_, p in still_open], broker, risk_pct=per_pair.get(t.symbol, BASE))
+            [p for *_, p in still_open], broker, risk_pct=risk_of(t))
         if not decision.approved:
             stopped = stopped or decision.reason.startswith("live loss budget")
             continue
@@ -179,11 +185,28 @@ def live(**over) -> Settings:
 
 
 RULES = [
-    ("the rules until 2026-12-26", RealisedOnly(live(live_max_commission_pct=0)), PER_PAIR),
-    ("+ 3% a day, checked before each trade; $200 in all", DefaultRiskEngine(live(live_max_commission_pct=0)), PER_PAIR),
-    ("+ no trade whose commission is 8% of its risk", DefaultRiskEngine(live()), PER_PAIR),
-    ("+ the seven pairs at 0.75% like the rest", DefaultRiskEngine(live()), {}),
+    ("the rules until 2026-12-26", RealisedOnly(live(live_max_commission_pct=0)), by_pair(PER_PAIR)),
+    ("+ 3% a day, checked before each trade; $200 in all", DefaultRiskEngine(live(live_max_commission_pct=0)), by_pair(PER_PAIR)),
+    ("+ no trade whose commission is 8% of its risk", DefaultRiskEngine(live()), by_pair(PER_PAIR)),
+    ("+ the seven pairs at 0.75% like the rest", DefaultRiskEngine(live()), by_pair({})),
 ]
+
+
+def print_years(trades: list[Trade], limits: dict, rules: list, since: datetime | None = None) -> None:
+    """A year from CAPITAL under each (name, engine, risk_of), started in every
+    month the trades cover (from `since` on)."""
+    first, last = max(trades[0].opened, since or trades[0].opened), trades[-1].opened
+    starts = [datetime(y, m, 1, tzinfo=first.tzinfo) for y in range(first.year, last.year + 1) for m in range(1, 13)]
+    starts = [s for s in starts if s >= first and s + timedelta(days=365) <= last]
+    print(f"\na year from ${CAPITAL:,.0f}, started in each of {len(starts)} months ({starts[0]:%Y-%m} to {starts[-1]:%Y-%m})")
+    print(f"{'':52} trades   middle result      nineteen in twenty fall in    years up   worst day (middle, worst)   hit the $200")
+    for name, engine, risk_of in rules:
+        years = [replay([t for t in trades if s <= t.opened < s + timedelta(days=365)], limits, engine, risk_of) for s in starts]
+        r = np.array([y.result for y in years])
+        w = np.array([y.worst_day for y in years])
+        lo, mid, hi = np.percentile(r, (2.5, 50, 97.5))
+        print(f"  {name:50} {np.median([y.trades for y in years]):6.0f}   {mid:+8.0f} ({mid / CAPITAL:+.0%})   {lo:+8.0f} to {hi:+6.0f}"
+              f"          {np.mean(r > 0):6.0%}     {np.median(w):6.1f}%  {w.min():6.1f}%            {np.mean([y.stopped for y in years]):4.0%}")
 
 
 def main() -> int:
@@ -203,18 +226,7 @@ def main() -> int:
         print(f"    {label:32} {chosen.sum():5} trades ({chosen.mean():.0%}; {chosen[late].mean():.0%} of this year's)  {net[chosen].mean():+.3f}R each  "
               f"{net[chosen].sum() / net.sum():.0%} of all that was lost")
 
-    first, last = trades[0].opened, trades[-1].opened
-    starts = [datetime(y, m, 1, tzinfo=first.tzinfo) for y in range(first.year, last.year + 1) for m in range(1, 13)]
-    starts = [s for s in starts if s >= first and s + timedelta(days=365) <= last]
-    print(f"\na year from ${CAPITAL:,.0f}, started in each of {len(starts)} months ({starts[0]:%Y-%m} to {starts[-1]:%Y-%m})")
-    print(f"{'':52} trades   middle result      nineteen in twenty fall in    years up   worst day (middle, worst)   hit the $200")
-    for name, engine, per_pair in RULES:
-        years = [replay([t for t in trades if s <= t.opened < s + timedelta(days=365)], limits, engine, per_pair) for s in starts]
-        r = np.array([y.result for y in years])
-        w = np.array([y.worst_day for y in years])
-        lo, mid, hi = np.percentile(r, (2.5, 50, 97.5))
-        print(f"  {name:50} {np.median([y.trades for y in years]):6.0f}   {mid:+8.0f} ({mid / CAPITAL:+.0%})   {lo:+8.0f} to {hi:+6.0f}"
-              f"          {np.mean(r > 0):6.0%}     {np.median(w):6.1f}%  {w.min():6.1f}%            {np.mean([y.stopped for y in years]):4.0%}")
+    print_years(trades, limits, RULES)
     return 0
 
 
