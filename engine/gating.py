@@ -194,7 +194,7 @@ class StrategyGate:
 
     # ----------------------------------------------------------- registration
 
-    def sync_strategies(self, known: list[str]) -> None:
+    def sync_strategies(self, known: list[str], about: dict[str, str] | None = None) -> None:
         """Make every strategy this process can run appear in the registries.
 
         Insert-missing-only (never upsert): a blind upsert would clobber the
@@ -208,9 +208,10 @@ class StrategyGate:
             existing = {r["name"] for r in self._supabase.select("strategies", {})}
             for name in known:
                 if name not in existing:
-                    self._supabase.insert(
-                        "strategies", [{"name": name, "display_name": name}]
-                    )
+                    row = {"name": name, "display_name": name}
+                    if about and name in about:
+                        row["description"] = about[name]
+                    self._supabase.insert("strategies", [row])
                     logger.info("registered new strategy: %s", name)
 
             pairs = self._supabase.select(

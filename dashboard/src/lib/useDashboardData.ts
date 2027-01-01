@@ -43,8 +43,9 @@ export function useDashboardData() {
   const [failure, setFailure] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    const [acc, beats, open, closed, sigs] = await Promise.all([
-      supabase.from("accounts").select("*").order("account_type"),
+    const acc = await supabase.from("accounts").select("*").order("account_type");
+    const accountRows: Account[] = acc.data ?? [];
+    const [beats, open, ...recent] = await Promise.all([
       // Enough rows to cover the latest beat of every account (each beats once
       // per 60s), then reduced to one per account below.
       supabase
@@ -57,34 +58,43 @@ export function useDashboardData() {
         .select("*")
         .eq("status", "OPEN")
         .order("opened_at", { ascending: false }),
-      supabase
-        .from("trades")
-        .select("*")
-        .eq("status", "CLOSED")
-        .order("closed_at", { ascending: false })
-        .limit(50),
-      supabase
-        .from("signals")
-        .select("*, ai_reviews(approved, confidence, rationale)")
-        .order("created_at", { ascending: false })
-        .limit(30),
+      // One query per account: with fifteen strategies on trial, the demo closes
+      // more trades in a day or two than a shared list holds, and the live
+      // account's history would have dropped off the end of it.
+      ...accountRows.map((a) =>
+        supabase
+          .from("trades")
+          .select("*")
+          .eq("account_key", a.key)
+          .eq("status", "CLOSED")
+          .order("closed_at", { ascending: false })
+          .limit(50)
+      ),
+      ...accountRows.map((a) =>
+        supabase
+          .from("signals")
+          .select("*, ai_reviews(approved, confidence, rationale)")
+          .eq("account_key", a.key)
+          .order("created_at", { ascending: false })
+          .limit(30)
+      ),
     ]);
     // supabase-js returns {data: null, error} rather than throwing, so a failed
     // read used to render as an account with nothing open and nothing armed.
     // Keep what was last known and say that it is old.
-    const failed = [acc, beats, open, closed, sigs].find((r) => r.error);
+    const failed = [acc, beats, open, ...recent].find((r) => r.error);
     if (failed?.error) {
       setFailure(failed.error.message || "no answer from the database");
       setLoading(false);
       return;
     }
     setFailure(null);
-    const accountRows = acc.data ?? [];
+    const rows = recent.map((r) => r.data ?? []);
     setAccounts(accountRows);
     setHealth(accountRows.map((a) => healthFor(a, beats.data ?? [])));
     setOpenTrades(open.data ?? []);
-    setClosedTrades(closed.data ?? []);
-    setSignals(sigs.data ?? []);
+    setClosedTrades(rows.slice(0, accountRows.length).flat() as Trade[]);
+    setSignals(rows.slice(accountRows.length).flat() as Signal[]);
     setLoading(false);
     setUpdatedAt(new Date());
   }, []);

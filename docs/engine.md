@@ -50,7 +50,8 @@ For each configured `StrategyPlugin`, for each instrument in its
 `.instruments`:
 
 1. `strategy.evaluate(context)` → `StrategyEvaluation(signal, reason)`. Every
-   evaluation gets logged to `signals` (fired or not, with why) -
+   evaluation gets logged to `signals` (fired or not, with why; only the fired
+   ones for the demo's candidates, [`strategy-lab.md`](strategy-lab.md)) -
    `_log_signal()` uses `SupabaseClient.insert(..., returning=True)` to get the
    new row's id back, since later steps need to link to it.
 2. If a signal fired: `risk_engine.validate_signal(...)` → `RiskDecision`. On

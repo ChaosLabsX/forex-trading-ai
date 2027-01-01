@@ -24,7 +24,7 @@ from engine.core.models import (
     TIMEFRAME_SECONDS,
     Timeframe,
 )
-from engine.evaluator import ReadinessEvaluator
+from engine.evaluator import READY, ReadinessEvaluator
 from engine.gating import StrategyGate
 from engine.registry import EngineComposition
 from engine.reporting import (
@@ -59,6 +59,7 @@ CONTEXT_TIMEFRAMES = (Timeframe.H1, Timeframe.H4, Timeframe.D1)
 CANDLE_COUNT = {Timeframe.H1: 300, Timeframe.H4: 250, Timeframe.D1: 90}
 
 POLL_INTERVAL_SECONDS = 2
+EXPIRY_RETRY_SECONDS = 60  # a timed exit the broker refused
 HEARTBEAT_INTERVAL_SECONDS = 60
 # Dashboard commands (pause / resume / emergency close-all). Every poll is an
 # HTTP request, and Supabase logs every request: polling every 2s on both
@@ -310,6 +311,26 @@ class EngineLoop:
         self._instruments: tuple[str, ...] = tuple(
             dict.fromkeys(sym for s in engine.strategies for sym in s.instruments)
         )
+        self._candidates = frozenset(s.name for s in engine.strategies if getattr(s, "candidate", False))
+        self._hold_limits = {s.name: s.max_hold_hours for s in engine.strategies if getattr(s, "max_hold_hours", None)}
+
+    # ----------------------------------------------------------- candidates
+    #
+    # Lab candidates (StrategyPlugin.candidate) are measured by the dozen, so
+    # the engine handles them more quietly than a strategy someone is watching.
+    # Empty on a live engine, which loads none (registry.lab_strategies).
+    _candidates: frozenset[str] = frozenset()
+    _hold_limits: dict[str, int] = {}  # strategy -> trading hours, for those with a timed exit
+    _expiry_retry_at: dict[str, float] | None = None
+
+    def _tell(self, strategy_name: str, event_type: str, message: str) -> None:
+        """Telegram about one signal or trade - not for a candidate, whose
+        dozens a day would bury the live account's. Theirs are in the log, the
+        database and the dashboard."""
+        if strategy_name in self._candidates:
+            logger.debug("%s (%s): %s", strategy_name, event_type, message)
+            return
+        _notify_all(self._engine, event_type, message)
 
     # ------------------------------------------------------------- identity
 
@@ -327,7 +348,7 @@ class EngineLoop:
 
     def run_forever(self) -> None:
         known = [s.name for s in self._engine.strategies]
-        self._gate.sync_strategies(known)
+        self._gate.sync_strategies(known, {s.name: s.description for s in self._engine.strategies if getattr(s, "description", None)})
         account = self._account()
         if account is None:
             logger.error(
@@ -456,6 +477,8 @@ class EngineLoop:
         self._review_record = record
 
     def _on_readiness_change(self, strategy: dict, previous, evaluation) -> None:
+        if strategy["name"] in self._candidates and READY not in (previous, evaluation.verdict):
+            return  # "almost ready" only means above zero today: fifteen of them cross it all week
         _notify_all(
             self._engine, "readiness_changed", format_readiness_change(strategy, previous, evaluation)
         )
@@ -677,6 +700,7 @@ class EngineLoop:
                 logger.exception("failed to fetch upcoming news events")
 
         persist = self._is_lab()
+        for_candidates: list[tuple[str, dict[Timeframe, list[Candle]]]] = []
         pending_rows: list[dict] = []
         pending_marks: dict[tuple[str, Timeframe], datetime] = {}
         for symbol in self._instruments:
@@ -725,7 +749,17 @@ class EngineLoop:
                 self._evaluate_strategies(
                     symbol, candles_by_timeframe, account_state, open_positions, upcoming_news
                 )
+                for_candidates.append((symbol, candles_by_timeframe))
 
+        # Candidates last, once every other order of the pass is in: fifteen of
+        # them must not make london_breakout_v1's demo trades later than live's.
+        if self._candidates:
+            for symbol, candles_by_timeframe in for_candidates:
+                if self._book_unsure:
+                    break
+                self._evaluate_strategies(
+                    symbol, candles_by_timeframe, account_state, open_positions, upcoming_news, candidates=True
+                )
         self._persist_candles(pending_rows, pending_marks)
 
     def _persist_candles(self, rows: list[dict], marks: dict) -> None:
@@ -1086,6 +1120,8 @@ class EngineLoop:
             return
 
         for position in positions:
+            if self._close_if_expired(position, broker):
+                continue
             try:
                 tick = market_data.get_latest_tick(position.symbol)
             except Exception:
@@ -1098,6 +1134,34 @@ class EngineLoop:
                 continue
             if updated is not None:
                 self._on_stop_moved(position, updated)
+
+    def _close_if_expired(self, position: Position, broker) -> bool:
+        """Close a trade whose strategy gave it a time limit that has passed.
+
+        Only for strategies that declare one (StrategyPlugin.max_hold_hours);
+        today those are lab candidates, so no live trade can be closed here. A
+        refused close (market shut, requote) is tried again each minute, and
+        the trade's stop is managed meanwhile."""
+        if not self._hold_limits:
+            return False  # a live engine ends here
+        limit = self._hold_limits.get(self._ticket_owner.get(position.id, ""))
+        if limit is None:
+            return False
+        if market_hours.trading_hours_between(position.opened_at, datetime.now(timezone.utc)) < limit:
+            return False
+        if self._expiry_retry_at is None:
+            self._expiry_retry_at = {}
+        if time.monotonic() < self._expiry_retry_at.get(position.id, 0.0):
+            return False
+        try:
+            broker.close_position(position.id)
+        except Exception as exc:
+            self._expiry_retry_at[position.id] = time.monotonic() + EXPIRY_RETRY_SECONDS
+            logger.warning("timed exit of %s %s not done, trying again in a minute: %s", position.symbol, position.id, exc)
+            return False
+        self._expiry_retry_at.pop(position.id, None)
+        logger.info("TIMED EXIT: %s %s closed after %dh", position.symbol, position.id, limit)
+        return True
 
     @staticmethod
     def _is_protected(position: Position) -> bool:
@@ -1127,8 +1191,8 @@ class EngineLoop:
         # -identical alerts, none of which asked anything of you. Those live in
         # the log now. The crossing to breakeven is the one that matters.
         if self._is_protected(after) and not self._is_protected(before):
-            _notify_all(
-                self._engine,
+            self._tell(
+                strategy,
                 "stop_protected",
                 stop_protected(after, strategy, self._account_label()),
             )
@@ -1140,6 +1204,7 @@ class EngineLoop:
         account_state,
         open_positions: list,
         upcoming_news: tuple,
+        candidates: bool = False,
     ) -> None:
         if self._paused:
             return
@@ -1147,6 +1212,8 @@ class EngineLoop:
         self._announce_gate_changes()
         for strategy in self._engine.strategies:
             if symbol not in strategy.instruments or self._book_unsure:
+                continue
+            if (strategy.name in self._candidates) != candidates:
                 continue
             if strategy.name not in gate.eligible:
                 # No fallback: if the registry doesn't clear it, it doesn't trade.
@@ -1199,7 +1266,7 @@ class EngineLoop:
                 # Recorded as fired-and-refused, like any other risk refusal, so
                 # check_engine_health.py can say why nothing was traded.
                 logger.info("signal refused: %s %s - %s", strategy.name, symbol, refusal)
-                _notify_all(self._engine, "signal_rejected", f"{strategy.name} {symbol}: {refusal}")
+                self._tell(strategy.name, "signal_rejected", f"{strategy.name} {symbol}: {refusal}")
                 self._update_signal_risk(signal_id, False, refusal)
             elif evaluation.signal is not None:
                 logger.info("SIGNAL fired: %s %s %s", strategy.name, symbol, evaluation.signal.direction.value)
@@ -1213,12 +1280,13 @@ class EngineLoop:
                     strategy.name, evaluation.signal, account_state, own_positions, signal_id
                 )
                 self._update_signal_risk(signal_id, risk_approved, risk_reason)
-                if signal_id is not None:
+                if signal_id is not None and not candidates:  # each review is a paid call
                     # Reviewed after the pass, not here: a review takes ~12s, and
                     # here it held up every later symbol's order by that long.
                     self._pending_reviews.append((signal_id, evaluation.signal, context))
             else:
-                logger.info("no signal: %s %s - %s", strategy.name, symbol, evaluation.reason)
+                logger.log(logging.DEBUG if candidates else logging.INFO,
+                           "no signal: %s %s - %s", strategy.name, symbol, evaluation.reason)
 
     def _run_pending_reviews(self) -> None:
         """Run the AI reviews queued during the candle pass.
@@ -1329,6 +1397,7 @@ class EngineLoop:
                 open_positions,
                 broker,
                 risk_pct=self._risk_pct_for(strategy_name, signal.symbol),
+                **({"max_open": len(self._instruments)} if strategy_name in self._candidates else {}),
             )
         except Exception:
             logger.exception("risk engine failed validating %s %s", strategy_name, signal.symbol)
@@ -1336,7 +1405,7 @@ class EngineLoop:
 
         if not decision.approved:
             logger.info("signal rejected by risk engine: %s %s - %s", strategy_name, signal.symbol, decision.reason)
-            _notify_all(self._engine, "signal_rejected", f"{strategy_name} {signal.symbol}: {decision.reason}")
+            self._tell(strategy_name, "signal_rejected", f"{strategy_name} {signal.symbol}: {decision.reason}")
         elif decision.order is not None:
             failure = self._open_trade(strategy_name, decision.order, signal_id)
             if failure:
@@ -1391,8 +1460,8 @@ class EngineLoop:
             # pass, when the book can be read - as may the symbols after it.
             self._book_unsure = True
             self._last_evaluated_bar.pop((strategy_name, approved_order.signal.symbol), None)
-            _notify_all(
-                self._engine,
+            self._tell(
+                strategy_name,
                 "execution_failed",
                 execution_failed(approved_order.signal, strategy_name, self._account_label(), why),
             )
@@ -1405,8 +1474,8 @@ class EngineLoop:
             # words, not "see logs" - the alert has to be judgeable on sight
             # (engine/reporting.py::execution_failed).
             logger.warning("order refused for %s %s: %s", strategy_name, approved_order.signal.symbol, exc)
-            _notify_all(
-                self._engine,
+            self._tell(
+                strategy_name,
                 "execution_failed",
                 execution_failed(approved_order.signal, strategy_name, self._account_label(), str(exc)),
             )
@@ -1427,8 +1496,8 @@ class EngineLoop:
                 self._book_unsure = True
                 self._unconfirmed_orders = (*self._unconfirmed_orders, UnconfirmedOrder(
                     strategy_name, approved_order, positions_before, signal_id))
-                _notify_all(
-                    self._engine,
+                self._tell(
+                    strategy_name,
                     "execution_failed",
                     execution_failed(approved_order.signal, strategy_name, self._account_label(), why, certain=False),
                 )
@@ -1437,8 +1506,8 @@ class EngineLoop:
                 "order for %s %s actually filled despite a client-side error - recovered as ticket %s",
                 strategy_name, approved_order.signal.symbol, position.id,
             )
-            _notify_all(
-                self._engine,
+            self._tell(
+                strategy_name,
                 "trade_recovered",
                 f"{strategy_name} {approved_order.signal.symbol}: order filled despite a client-side "
                 f"error - recovered as ticket {position.id}.",
@@ -1483,8 +1552,8 @@ class EngineLoop:
             if position is not None:
                 logger.warning("order for %s %s had filled after all - recovered as ticket %s",
                                item.strategy_name, position.symbol, position.id)
-                _notify_all(
-                    self._engine,
+                self._tell(
+                    item.strategy_name,
                     "trade_recovered",
                     f"{item.strategy_name} {position.symbol}: the order reported as failed had filled - "
                     f"recovered as ticket {position.id}.",
@@ -1579,8 +1648,8 @@ class EngineLoop:
             "TRADE OPENED: %s %s %s %s lot @ %s",
             strategy_name, position.symbol, position.direction.value, position.lot_size, position.entry_price,
         )
-        _notify_all(
-            self._engine,
+        self._tell(
+            strategy_name,
             "trade_opened",
             trade_opened(position, strategy_name, self._account_label(), risk_amount),
         )
@@ -1595,8 +1664,8 @@ class EngineLoop:
                 "position %s (%s) is OPEN at the broker with no trades row - untracked",
                 position.id, position.symbol,
             )
-            _notify_all(
-                self._engine,
+            self._tell(
+                strategy_name,
                 "trade_untracked",
                 trade_untracked(position, strategy_name, self._account_label()),
             )
@@ -1671,8 +1740,8 @@ class EngineLoop:
             logger.info(
                 "TRADE CLOSED: %s %s ticket=%s net=%s", row["strategy_name"], row["symbol"], ticket, net_text
             )
-            _notify_all(
-                self._engine,
+            self._tell(
+                row.get("strategy_name", ""),
                 "trade_closed",
                 trade_closed(
                     row["symbol"],
@@ -2072,6 +2141,8 @@ class EngineLoop:
         self, strategy_name: str, symbol: str, evaluation, risk_approved=None, risk_reason=None
     ) -> int | None:
         signal = evaluation.signal
+        if signal is None and strategy_name in self._candidates:
+            return None  # 15 candidates on 20 symbols every hour would fill the free database in months
         row = {
             "strategy_name": strategy_name,
             "symbol": symbol,

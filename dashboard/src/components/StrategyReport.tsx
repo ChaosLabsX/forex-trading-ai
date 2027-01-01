@@ -1,11 +1,13 @@
-import type { Account, Strategy, StrategyEvaluation, Trade } from "../types";
+import type { Account, Strategy, StrategyEvaluation } from "../types";
 import { latestEvaluation, rSeries } from "../lib/useStrategyLab";
+import type { LabTrade } from "../lib/useStrategyLab";
+import { BACKTESTS, describeBacktest } from "../lib/backtests";
 
 type Props = {
   strategy: Strategy;
   accounts: Account[];
   evaluations: StrategyEvaluation[];
-  closedTrades: Trade[];
+  closedTrades: LabTrade[];
 };
 
 function fmt(v: number | null | undefined, d = 2, suffix = "") {
@@ -63,7 +65,7 @@ function CiBar({ low, high }: { low: number | null; high: number | null }) {
 
 function AccountPanel({
   account, strategy, evaluations, closedTrades,
-}: { account: Account; strategy: Strategy; evaluations: StrategyEvaluation[]; closedTrades: Trade[] }) {
+}: { account: Account; strategy: Strategy; evaluations: StrategyEvaluation[]; closedTrades: LabTrade[] }) {
   const evaluation = latestEvaluation(evaluations, strategy.name, account.key);
   const r = rSeries(closedTrades, strategy.name, account.key);
   const isLive = account.account_type === "live";
@@ -112,12 +114,18 @@ function AccountPanel({
 }
 
 export function StrategyReport({ strategy, accounts, evaluations, closedTrades }: Props) {
+  const backtest = BACKTESTS[strategy.name];
   return (
     <div className="report">
       <p className="report-verdict">
         <strong>Verdict:</strong> {strategy.readiness_reason ?? "not evaluated yet"}
       </p>
       {strategy.description && <p className="report-desc">{strategy.description}</p>}
+      {backtest && (
+        <p className="report-desc">
+          <strong>On past prices:</strong> {describeBacktest(backtest)}
+        </p>
+      )}
       <div className="report-grid">
         {accounts.map((account) => (
           <AccountPanel

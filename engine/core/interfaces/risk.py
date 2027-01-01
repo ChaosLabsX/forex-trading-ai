@@ -21,6 +21,7 @@ class RiskEngine(ABC):
         open_positions: list[Position],
         broker: BrokerAdapter,
         risk_pct: float | None = None,
+        max_open: int | None = None,
     ) -> RiskDecision:
         """`broker` is passed explicitly (same convention as ExecutionEngine)
         because real sizing needs live contract specs - lot step, tick value,

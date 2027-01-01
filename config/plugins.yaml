@@ -22,6 +22,30 @@ strategies:
   #   range_fade_h4_v1           2026-09-16  backtest CI below zero, demo drawdown past 15R
   #   london_breakout_crosses_v1 2026-09-16  failed its pre-registered backtest screen
   #   london_breakout_wide_v1    2026-11-03  2x the trades, each losing: -0.099R over 58 demo trades
+
+# CANDIDATES: ideas being measured side by side, on the DEMO engine only - a
+# live engine does not load them (engine/registry.py::lab_strategies). One
+# version of each, settings fixed before the first run, none adjusted after.
+# What each is and what 16 years of history said: docs/research-log.md,
+# 2027-01-01. Fifteen at once means the best of them looks good by luck, so
+# nothing here counts as working until it passes its screen (config/screens.yaml).
+lab_strategies:
+  - day_sweep_fade_v1
+  - round_number_fade_v1
+  - squeeze_break_v1
+  - narrow_day_break_v1
+  - trend_pullback_v1
+  - session_momentum_v1
+  - asian_fade_v1
+  - weekend_gap_fade_v1
+  - engulfing_turn_v1
+  - big_bar_follow_v1
+  - day_run_fade_v1
+  - cousin_fade_v1
+  - friday_unwind_v1
+  - range_exhaustion_v1
+  - fair_value_gap_v1
+
 risk_engine: default
 execution_engine: default
 news_provider: forexfactory  # free ForexFactory weekly economic calendar (no

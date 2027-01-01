@@ -80,3 +80,26 @@ def jakarta(utc: datetime) -> str:
     local = utc.astimezone(JAKARTA)
     hour = local.hour % 12 or 12
     return f"{hour}:{local.minute:02d} {'AM' if local.hour < 12 else 'PM'} - {local.day} {_MONTHS[local.month - 1]}"
+
+
+def at_rollover(utc: datetime, minutes: int = 10) -> bool:
+    """Within `minutes` of the server's midnight, when spreads widen and the
+    risk engine refuses every entry. A bar that closes here gives no trade, so
+    a strategy that signals on it is not testing anything it could do."""
+    server = _server(utc)
+    now = server.hour * 60 + server.minute
+    return min(now, 24 * 60 - now) <= minutes
+
+
+def trading_hours_between(start: datetime, end: datetime) -> float:
+    """Hours the FX market was open between two instants: the clock, less 48
+    for every weekend crossed. What "hold for five trading days" is counted in."""
+    if end <= start:
+        return 0.0
+    hours = (end - start).total_seconds() / 3600
+    closing = next_close(start) if is_open(start) else next_open(start) - timedelta(hours=48)
+    while closing < end:
+        reopening = next_open(closing)
+        hours -= (min(end, reopening) - max(start, closing)).total_seconds() / 3600
+        closing = next_close(reopening)
+    return hours

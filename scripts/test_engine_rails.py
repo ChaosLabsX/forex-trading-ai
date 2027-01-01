@@ -223,7 +223,7 @@ def build(bar_closed_ago: timedelta = timedelta(seconds=5), live=True, pause_fil
         gate=lambda known, force=False: Gate(frozenset({"london_breakout_v1"}), {}, None),
         risk_pct_for=lambda name, symbol=None: 0.75,
         account=lambda: AccountInfo(settings.account_key, "x", "live" if live else "demo", True),
-        sync_strategies=lambda known: None)
+        sync_strategies=lambda known, about=None: None)
     loop._instruments = tuple(symbols)
     loop._unavailable_instruments, loop._market_data_block, loop._last_persisted_bar = set(), None, {}
     loop._logged_blocks, loop._last_evaluated_bar, loop._ticket_owner = {}, {}, {}

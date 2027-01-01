@@ -27,6 +27,22 @@ PLUGIN_REGISTRY: dict[str, dict[str, str]] = {
         "donchian_breakout_v1": "engine.plugins.strategies.donchian_breakout_v1:DonchianBreakoutStrategy",
         "donchian_trending_v1": "engine.plugins.strategies.donchian_trending_v1:DonchianTrendingStrategy",
         "trend_daily_v1": "engine.plugins.strategies.trend_daily_v1:TrendDailyStrategy",
+        # Lab candidates, added together 2027-01-01 (plugins.yaml: lab_strategies).
+        "day_sweep_fade_v1": "engine.plugins.strategies.day_sweep_fade_v1:DaySweepFadeStrategy",
+        "round_number_fade_v1": "engine.plugins.strategies.round_number_fade_v1:RoundNumberFadeStrategy",
+        "squeeze_break_v1": "engine.plugins.strategies.squeeze_break_v1:SqueezeBreakStrategy",
+        "narrow_day_break_v1": "engine.plugins.strategies.narrow_day_break_v1:NarrowDayBreakStrategy",
+        "trend_pullback_v1": "engine.plugins.strategies.trend_pullback_v1:TrendPullbackStrategy",
+        "session_momentum_v1": "engine.plugins.strategies.session_momentum_v1:SessionMomentumStrategy",
+        "asian_fade_v1": "engine.plugins.strategies.asian_fade_v1:AsianFadeStrategy",
+        "weekend_gap_fade_v1": "engine.plugins.strategies.weekend_gap_fade_v1:WeekendGapFadeStrategy",
+        "engulfing_turn_v1": "engine.plugins.strategies.engulfing_turn_v1:EngulfingTurnStrategy",
+        "big_bar_follow_v1": "engine.plugins.strategies.big_bar_follow_v1:BigBarFollowStrategy",
+        "day_run_fade_v1": "engine.plugins.strategies.day_run_fade_v1:DayRunFadeStrategy",
+        "cousin_fade_v1": "engine.plugins.strategies.cousin_fade_v1:CousinFadeStrategy",
+        "friday_unwind_v1": "engine.plugins.strategies.friday_unwind_v1:FridayUnwindStrategy",
+        "range_exhaustion_v1": "engine.plugins.strategies.range_exhaustion_v1:RangeExhaustionStrategy",
+        "fair_value_gap_v1": "engine.plugins.strategies.fair_value_gap_v1:FairValueGapStrategy",
     },
     "risk_engine": {
         "default": "engine.plugins.risk.default_risk_engine:DefaultRiskEngine",
@@ -60,6 +76,20 @@ def load_plugin(kind: str, key: str, settings: Settings):
     return plugin_class(settings)
 
 
+def lab_strategies(plugin_config: PluginConfig, settings: Settings) -> list[str]:
+    """The candidates this process may run: all of them on the demo lab, none
+    on a live engine.
+
+    The gate would block them on live anyway (no READY, not enabled). This is
+    the lock before that one: a strategy that was never loaded cannot be armed
+    by a slip on the dashboard. Both settings are asked because each alone can
+    be wrong: a live engine refuses to start with TEST_MODE on (loop.py), so
+    TEST_MODE is the one that cannot be true there by accident."""
+    if settings.live_trading_enabled or not settings.test_mode:
+        return []
+    return list(plugin_config.lab_strategies)
+
+
 class EngineComposition:
     """The wired-up set of subsystems the engine runs with. Built once at
     startup from config; nothing in the engine imports a concrete plugin
@@ -75,7 +105,8 @@ class EngineComposition:
             else None
         )
         self.strategies = [
-            load_plugin("strategy", key, settings) for key in plugin_config.strategies
+            load_plugin("strategy", key, settings)
+            for key in (*plugin_config.strategies, *lab_strategies(plugin_config, settings))
         ]
         self.risk_engine = (
             load_plugin("risk_engine", plugin_config.risk_engine, settings)

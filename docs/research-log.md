@@ -66,6 +66,84 @@ before it, 2015-2026 out of sample - failed on 2026-12-08:
 - it lifted the strategy ~0.06R a trade, in both halves;
 - but only to break-even (next).
 
+## 2027-01-01 - Pre-registered: fifteen new strategies, one version each, all of them on the demo
+
+Written and committed before any of them was run on a real price.
+
+**Why, against this log's own rule.** The rule says not to generate strategies
+until one passes. The owner has read that and asked, in this session, for as
+many new ones as possible on the demo account, "to see if there is something
+that might be actually working well". The demo is where that costs nothing. So
+the rule's purpose is kept another way: fifteen different mechanisms rather
+than fifteen versions of one, each with settings from its source or a round
+number, chosen before any result, run once, never adjusted - and a bar that
+rises with the number tried.
+
+**The fifteen** (`engine/plugins/strategies/`, each file says where its idea
+comes from and why it might work):
+
+| | Strategy | The idea | Markets | Ends |
+|---|---|---|---|---|
+| 1 | `day_sweep_fade_v1` | a failed break of yesterday's high or low, traded back | 16 | stop/target |
+| 2 | `round_number_fade_v1` | the first touch of a round price in a day, traded as a bounce | 15 FX | stop/target |
+| 3 | `squeeze_break_v1` | a volatility squeeze ends: follow its direction (H4) | 16 | stop/target |
+| 4 | `narrow_day_break_v1` | the break of the narrowest day in seven | 16 | stop/target |
+| 5 | `trend_pullback_v1` | RSI(2) extreme against a 200-bar trend, traded with the trend (H4) | 16 | stop/target |
+| 6 | `session_momentum_v1` | a big London morning, followed through New York | 16 | 6 h |
+| 7 | `asian_fade_v1` | a stretched price in the Asian night, traded back | 9 European and CAD pairs | 6 h |
+| 8 | `weekend_gap_fade_v1` | an unfilled weekend gap, traded closed from Monday 01:00 UTC | 16 | 20 h |
+| 9 | `engulfing_turn_v1` | an engulfing candle at a 20-bar extreme (H4) | 16 | stop/target |
+| 10 | `big_bar_follow_v1` | an hour three times its usual size, followed | 16 | stop/target |
+| 11 | `day_run_fade_v1` | four days in a row one way, traded against | 16 | 5 days |
+| 12 | `cousin_fade_v1` | two similar currencies stretched apart, traded back (H4) | 5 crosses | stop/target |
+| 13 | `friday_unwind_v1` | against the week's move on Friday, as positions are closed | 16 | 6 h |
+| 14 | `range_exhaustion_v1` | a day that has moved a whole average day's range, traded back | 16 | stop/target |
+| 15 | `fair_value_gap_v1` | the first return to a "fair value gap", with the gap | 16 | stop/target |
+
+**The same for all of them**, so that the idea is the only thing that differs:
+stop 1.5 ATR(14) of the timeframe the signal is drawn on, target 1.5 times the
+stop, the engine's own stop management. 1.5 rather than `london_breakout_v1`'s
+1.0 because commission as a share of the risk falls as the stop grows.
+
+**The test.** `scripts/screen_candidates.py`: the backtest's own walk over all
+the hourly history the terminal holds (16 years on most pairs),
+after spread, commission and financing. Gold starts in 2016: the terminal
+stamps one bar a DAY as hourly before that, and those are cut.
+`asian_fade_v1` pays the spread measured at night.
+
+**Pass criteria, all of them.** (1) Net above zero with p < 0.05, one-sided,
+AFTER Holm's correction for fifteen, a calendar month counting as one
+observation. (2) Both chronological halves positive. (3) Still positive if
+every cost is half as high again. A pass sets `status: passed` in
+`config/screens.yaml`, which is one of the conditions for READY; it arms
+nothing. A fail sets `failed`, and that strategy cannot become READY on demo
+results however good they look.
+
+**What happens to them.** All fifteen go on the demo either way, as asked.
+Nothing is adjusted after the run: no other threshold, hour, market or exit. A
+better idea that occurs to someone while reading the results is a new test.
+
+**Checked before the run.** On a market made of pure chance
+(`scripts/candidate_market.py`) the candidates earn nothing before costs, as
+they must: none of them can see ahead. The largest early reading,
+`fair_value_gap_v1` at t 1.8, was repeated on fresh markets until it was 75,000
+trades: +0.007R, t 1.6. Plain coin flips with the same stop and target read
++0.015R (47,703 trades, t 2.7) with managed stops and +0.005R with fixed ones:
+**the stop-management model is about 0.01R a trade too kind**, because a stop
+moved up inside a bar is not tested against the rest of that bar. Every
+managed figure in this log carries it. It is a sixth of the toll; criterion 3
+asks for more than that.
+
+**What the engine does not share with the test.** The news blackout (no
+calendar history), the spread of the moment, and rejected orders. Each is
+small, and the demo measures them.
+
+**Prediction.** At least one of the fifteen passes: 10%. Most likely: nearly all
+within 0.03R of zero before costs, and below zero by about their toll after.
+On the demo, the best of fifteen after a few weeks will look like a winner by
+luck alone: with no edge in any of them, the best average over 50 trades each
+is expected near +0.25R (simulated).
+
 ## 2026-12-27 - Pre-registered: can a pair's past set the risk of its next trade?
 
 Written and committed before any of the three rules below had seen a real

@@ -83,3 +83,32 @@ def adx(candles: list[Candle], period: int) -> float | None:
     if len(dx_values) < period:
         return None
     return sum(dx_values[-period:]) / period
+
+
+def sma(values: list[float], period: int) -> float | None:
+    return sum(values[-period:]) / period if len(values) >= period else None
+
+
+def stdev(values: list[float], period: int) -> float | None:
+    """Population standard deviation of the last `period` values - the one
+    Bollinger bands are drawn with."""
+    if len(values) < period:
+        return None
+    window = values[-period:]
+    mean = sum(window) / period
+    return (sum((v - mean) ** 2 for v in window) / period) ** 0.5
+
+
+def rsi(values: list[float], period: int) -> float | None:
+    """Wilder's RSI, seeded with a simple average of the first `period` changes."""
+    if len(values) < period + 1:
+        return None
+    changes = [b - a for a, b in zip(values, values[1:])]
+    up = sum(max(c, 0.0) for c in changes[:period]) / period
+    down = sum(max(-c, 0.0) for c in changes[:period]) / period
+    for change in changes[period:]:
+        up = (up * (period - 1) + max(change, 0.0)) / period
+        down = (down * (period - 1) + max(-change, 0.0)) / period
+    if up + down == 0:
+        return 50.0
+    return 100.0 * up / (up + down)

@@ -8,6 +8,7 @@ import {
   READINESS,
   verdictEta,
 } from "../lib/useStrategyLab";
+import type { LabTrade } from "../lib/useStrategyLab";
 import { fmtStrategyName } from "../lib/format";
 
 type Props = {
@@ -17,7 +18,7 @@ type Props = {
   evaluations: StrategyEvaluation[];
   /** The lab's closed trades (from useStrategyLab), for the leader's trade-rate
    * ETA - NOT the account-filtered list. */
-  closedTrades: Trade[];
+  closedTrades: LabTrade[];
   /** Always the DEMO lab, never the filtered account: verdicts derive from the
    * lab by definition, so these tiles must not change meaning when the account
    * filter moves. */

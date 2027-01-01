@@ -128,7 +128,7 @@ const ETA_WINDOW_DAYS = 7;
  * "READY in N days" would imply the verdict is a matter of waiting, which is
  * exactly the misread this dashboard exists to prevent. */
 export function verdictEta(
-  closedTrades: Trade[],
+  closedTrades: LabTrade[],
   strategyName: string,
   accountKey: string,
   countedSoFar: number
@@ -163,6 +163,36 @@ export function fmtEta(eta: VerdictEta): string {
   return `~${rate}/day · ${days} to ${READINESS.minTradesReady}`;
 }
 
+/** What the lab reads of a closed trade: enough for the equity curves and the ETA. */
+export type LabTrade = Pick<
+  Trade,
+  "strategy_name" | "account_key" | "closed_at" | "realized_pnl" | "risk_amount" | "void_reason"
+>;
+
+const PAGE = 1000; // the database hands over no more than this at once
+const MAX_PAGES = 10;
+
+/** Closed trades on every account, newest first, all pages of them. One page
+ * was enough until the demo ran fifteen more strategies: they close ~200 trades
+ * a week between them, so within weeks the older curves would have lost their
+ * start and the live account its trades. */
+async function labTrades(): Promise<{ data: LabTrade[]; error: unknown }> {
+  const data: LabTrade[] = [];
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const answer = await supabase
+      .from("trades")
+      .select("strategy_name, account_key, closed_at, realized_pnl, risk_amount, void_reason")
+      .eq("status", "CLOSED")
+      .order("closed_at", { ascending: false })
+      .order("id")
+      .range(page * PAGE, (page + 1) * PAGE - 1);
+    if (answer.error) return { data, error: answer.error };
+    data.push(...(answer.data as LabTrade[]));
+    if (answer.data.length < PAGE) break;
+  }
+  return { data, error: null };
+}
+
 /** Strategy-lab data: registries + the latest evaluation snapshot per
  * (strategy, account). Kept separate from useDashboardData so the lab can poll
  * on its own, slower cadence - evaluations only change every 30 min. */
@@ -171,7 +201,7 @@ export function useStrategyLab() {
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [links, setLinks] = useState<StrategyAccount[]>([]);
   const [evaluations, setEvaluations] = useState<StrategyEvaluation[]>([]);
-  const [closedTrades, setClosedTrades] = useState<Trade[]>([]);
+  const [closedTrades, setClosedTrades] = useState<LabTrade[]>([]);
   const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(async () => {
@@ -185,23 +215,9 @@ export function useStrategyLab() {
         .select("*")
         .order("computed_at", { ascending: false })
         // Only the newest row per (strategy, account) is used, and every 30-min
-        // run writes one for each - 16 rows a run today. 100 is ample.
+        // run writes one for each - about 20 rows a run today. 100 is ample.
         .limit(100),
-      // Newest-first, NOT oldest-first. The cap is global across all strategies
-      // and both accounts, so `ascending: true` froze every equity curve on
-      // ancient history the moment the lab passed `limit` total closed trades -
-      // recent trades simply never made it into the fetched window. Descending
-      // keeps the window on the most recent trades; rSeries flips each strategy's
-      // slice back to chronological order for the curve. Trade-off: the curve is
-      // the most recent <=limit trades per strategy, not all-time - fine for a
-      // sparkline, and the evaluator still computes the authoritative stats from
-      // the full history server-side.
-      supabase
-        .from("trades")
-        .select("*")
-        .eq("status", "CLOSED")
-        .order("closed_at", { ascending: false })
-        .limit(1000),
+      labTrades(),
     ]);
     // A failed read keeps the last good state: empty lists here would state
     // outright that no strategy can trade live.
@@ -213,7 +229,7 @@ export function useStrategyLab() {
     setStrategies(strat.data ?? []);
     setLinks(link.data ?? []);
     setEvaluations(evals.data ?? []);
-    setClosedTrades(trades.data ?? []);
+    setClosedTrades(trades.data);
     setLoading(false);
   }, []);
 
@@ -299,7 +315,7 @@ export function rankStrategies(
 /** Realized R per closed trade, oldest first. Trades without a recorded
  * risk_amount predate risk capture and can't be expressed in R, so they're
  * skipped rather than guessed at. */
-export function rSeries(trades: Trade[], strategyName: string, accountKey: string): number[] {
+export function rSeries(trades: LabTrade[], strategyName: string, accountKey: string): number[] {
   return trades
     .filter(
       (t) =>
@@ -309,7 +325,7 @@ export function rSeries(trades: Trade[], strategyName: string, accountKey: strin
         t.risk_amount !== null &&
         t.risk_amount !== 0
     )
-    // The fetch is newest-first (global cap - see useStrategyLab), but a
+    // The fetch is newest-first, but a
     // cumulative equity curve must run oldest -> newest. filter() returns a
     // fresh array, so reversing it here is safe and doesn't touch the caller's.
     .reverse()

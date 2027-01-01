@@ -68,8 +68,14 @@ class DefaultRiskEngine(RiskEngine):
         open_positions: list[Position],
         broker: BrokerAdapter,
         risk_pct: float | None = None,
+        max_open: int | None = None,
     ) -> RiskDecision:
         cap = self._settings.max_concurrent_trades
+        # A lab candidate brings its own cap: its backtest had none, and with
+        # the ordinary one a signal is dropped for where its pair stands in the
+        # list. Never on live, whatever the caller asks for.
+        if max_open is not None and not self._settings.live_trading_enabled:
+            cap = max_open
         open_count = sum(1 for p in open_positions if p.status == PositionStatus.OPEN)
         if open_count >= cap:
             return RiskDecision(approved=False, reason=f"max concurrent trades reached ({cap})")

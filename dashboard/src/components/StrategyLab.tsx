@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import type { Account, Readiness, Strategy, StrategyAccount, StrategyEvaluation, Trade } from "../types";
+import type { Account, Readiness, Strategy, StrategyAccount, StrategyEvaluation } from "../types";
 import {
   LIVE_STATE_LABEL,
   fmtEta,
@@ -10,6 +10,7 @@ import {
   setStrategyEnabled,
   verdictEta,
 } from "../lib/useStrategyLab";
+import type { LabTrade } from "../lib/useStrategyLab";
 import { StrategyReport } from "./StrategyReport";
 import { GateList, ReadinessMeter, TradeProgress } from "./Readiness";
 import { fmtStrategyName } from "../lib/format";
@@ -25,6 +26,9 @@ const VERDICT_CLASS: Record<Readiness, string> = {
   not_ready: "badge-notready",
 };
 
+/** From this many strategies on, the top of the ranking is mostly luck. */
+const MANY = 8;
+
 function fmt(value: number | null | undefined, digits = 2, suffix = "") {
   return value === null || value === undefined ? "—" : `${value.toFixed(digits)}${suffix}`;
 }
@@ -34,7 +38,7 @@ type Props = {
   strategies: Strategy[];
   links: StrategyAccount[];
   evaluations: StrategyEvaluation[];
-  closedTrades: Trade[];
+  closedTrades: LabTrade[];
   refresh: () => Promise<void>;
 };
 
@@ -94,6 +98,16 @@ export function StrategyLab({ accounts, strategies, links, evaluations, closedTr
           <span>Not ready</span>
         </div>
       </div>
+
+      {active.length >= MANY && (
+        <div className="banner banner-info" role="note">
+          <div className="banner-text">
+            <strong>With {active.length} strategies running at once, the best one always looks good.</strong>{" "}
+            After 50 trades each, luck alone puts the leader near +0.25R a trade. Open a strategy to
+            see what it did over years of past prices before trusting a good start.
+          </div>
+        </div>
+      )}
 
       {liveAccount && liveArmed.length > 0 && (
         <div className="banner banner-live" role="status">

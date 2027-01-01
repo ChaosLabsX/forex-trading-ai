@@ -31,6 +31,8 @@ NOT_READY = "not_ready"
 ALMOST_READY = "almost_ready"
 READY = "ready"
 
+PAGE_ROWS = 1000  # PostgREST's own ceiling on one answer
+
 
 @dataclass(frozen=True)
 class Evaluation:
@@ -159,6 +161,8 @@ class ReadinessEvaluator:
                 evaluation = self._evaluate(strategy["name"], account["key"])
                 if evaluation is None:
                     continue
+                if account["account_type"] == "live" and not evaluation.stats.trades_count:
+                    continue  # never traded there: a snapshot of nothing, every 30 minutes
                 results.append(evaluation)
                 self._persist_snapshot(evaluation)
                 # Only the lab's verdict is authoritative.
@@ -168,19 +172,26 @@ class ReadinessEvaluator:
 
     def _evaluate(self, strategy_name: str, account_key: str) -> Evaluation | None:
         try:
-            rows = self._supabase.select(
-                "trades",
-                {
-                    "status": "eq.CLOSED",
-                    "strategy_name": f"eq.{strategy_name}",
-                    "account_key": f"eq.{account_key}",
-                    # Only what the loop below reads. Every closed trade is
-                    # re-read every 30 minutes; with all ~20 columns that was
-                    # ~0.5 MB a run, ~0.8 GB a month of the free plan's egress.
-                    "select": "realized_pnl,risk_amount,void_reason",
-                    "order": "closed_at.asc",
-                },
-            )
+            rows: list[dict] = []
+            while True:  # a page is at most 1,000 rows, and says nothing when it cuts
+                page = self._supabase.select(
+                    "trades",
+                    {
+                        "status": "eq.CLOSED",
+                        "strategy_name": f"eq.{strategy_name}",
+                        "account_key": f"eq.{account_key}",
+                        # Only what the loop below reads. Every closed trade is
+                        # re-read every 30 minutes; with all ~20 columns that was
+                        # ~0.5 MB a run, ~0.8 GB a month of the free plan's egress.
+                        "select": "realized_pnl,risk_amount,void_reason",
+                        "order": "closed_at.asc,id.asc",
+                        "limit": str(PAGE_ROWS),
+                        "offset": str(len(rows)),
+                    },
+                )
+                rows += page
+                if len(page) < PAGE_ROWS:
+                    break
         except Exception:
             logger.exception("failed to load trades for %s/%s", strategy_name, account_key)
             return None

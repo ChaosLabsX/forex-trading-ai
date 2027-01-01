@@ -37,5 +37,17 @@ class StrategyPlugin(ABC):
     required_timeframes: tuple[Timeframe, ...]
     instruments: tuple[str, ...]
 
+    # A lab candidate: one of many ideas run side by side on the demo account to
+    # be measured. The demo engine keeps it quiet - only signals that fire are
+    # stored, nothing is sent to Telegram a trade at a time, no AI review is
+    # bought - and evaluates it after every other strategy's orders are in. A
+    # live engine does not load it at all (engine/registry.py).
+    candidate: bool = False
+    # Close the trade this many TRADING hours after it opened, if neither its
+    # stop nor its target has. None: it ends at its stop or its target.
+    max_hold_hours: int | None = None
+    # One line for the dashboard, stored when the strategy first registers.
+    description: str | None = None
+
     @abstractmethod
     def evaluate(self, context: StrategyContext) -> StrategyEvaluation: ...

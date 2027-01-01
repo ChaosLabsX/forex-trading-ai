@@ -116,6 +116,35 @@ trade blind rather than falling back to a default.
    minutes. Only promote survivors.
 4. Restart the engine. It self-registers and appears on the dashboard.
 
+### Candidates: strategies on trial on the demo only
+
+Since 2027-01-01 fifteen strategies run on the demo that no backtest asked for:
+the owner wanted as many new ideas as possible tried there. They are listed
+under `lab_strategies` in `config/plugins.yaml`, not `strategies`, and differ
+from the rest in these ways (`candidate = True`, `_candidate.py`):
+
+- **The live engine cannot load one.** `engine/registry.py::lab_strategies`
+  returns nothing when live trading is enabled or `TEST_MODE` is off.
+- **They are evaluated last**, after every other strategy's orders are in, so
+  they cannot delay the demo twin of the strategy live trades.
+- **No cap on open trades** beyond one per pair. `max_concurrent_trades` would
+  have dropped whichever pairs came late in the list, and the backtest beside
+  them has no cap either.
+- **Quiet.** No Telegram message for their trades, only if one becomes READY. No
+  AI review is bought for them. Only signals that fire are stored: fifteen
+  strategies over sixteen pairs would write thousands of "nothing here" rows a day.
+- **Some close on time.** `max_hold_hours` is in trading hours (a weekend does
+  not count), enforced by `EngineLoop._close_if_expired`.
+
+READY is the same bar for them, backtest screen included. To stop one, switch
+it off on the dashboard. To add one: a file built on `LabCandidate`, a line in
+`engine/registry.py` and in `lab_strategies`, a chart that makes it fire in
+`scripts/test_candidates.py`, and a log entry committed before
+`scripts/screen_candidates.py --run`.
+
+**Read the ranking with the number of them in mind.** Fifteen strategies with no
+edge at all, after 50 trades each, are expected to have a leader near +0.25R.
+
 ### Testing a variation
 
 Prefer **subclassing** over copying, so the logic is provably identical and only

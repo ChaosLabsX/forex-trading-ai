@@ -219,7 +219,8 @@ SPREAD_DAYS = 5
 MIN_TICKS_AN_HOUR = 200  # fewer is a holiday or a closed market, not a price
 
 
-def typical_spread(symbol: str, point: float, now: datetime | None = None) -> tuple[float, int] | None:
+def typical_spread(symbol: str, point: float, now: datetime | None = None,
+                   hours: tuple[int, ...] = SPREAD_HOURS_UTC) -> tuple[float, int] | None:
     """(median spread in points, hours measured) from real ticks, or None.
 
     The cost model used to charge every trade of every year the ONE spread
@@ -238,7 +239,7 @@ def typical_spread(symbol: str, point: float, now: datetime | None = None) -> tu
         if day.weekday() >= 5:
             continue
         found = []
-        for hour in SPREAD_HOURS_UTC:
+        for hour in hours:
             # Ticks are stamped, and asked for, in the broker's server time.
             start = day + timedelta(hours=hour, seconds=ny_close_offset_seconds(day + timedelta(hours=hour)))
             ticks = mt5.copy_ticks_range(symbol, start, start + timedelta(hours=1), mt5.COPY_TICKS_INFO)
@@ -247,7 +248,7 @@ def typical_spread(symbol: str, point: float, now: datetime | None = None) -> tu
             spreads = sorted(a - b for a, b in zip(ticks["ask"], ticks["bid"]) if a > 0 and b > 0)
             if spreads:
                 found.append(spreads[len(spreads) // 2] / point)
-        if len(found) == len(SPREAD_HOURS_UTC):
+        if len(found) == len(hours):
             medians += found
             days_used += 1
         if days_used == SPREAD_DAYS:
@@ -257,7 +258,7 @@ def typical_spread(symbol: str, point: float, now: datetime | None = None) -> tu
     return statistics.median(medians), len(medians)
 
 
-def resolve_costs(symbol: str) -> SymbolCosts:
+def resolve_costs(symbol: str, hours: tuple[int, ...] = SPREAD_HOURS_UTC) -> SymbolCosts:
     info = mt5.symbol_info(symbol)
     if info is None:
         print(f"  WARNING: symbol_info({symbol}) is None - costs will be ignored for it")
@@ -266,7 +267,7 @@ def resolve_costs(symbol: str) -> SymbolCosts:
         # Dynamic fields are only trustworthy once the symbol is in Market Watch.
         mt5.symbol_select(symbol, True)
         info = mt5.symbol_info(symbol) or info
-    measured = typical_spread(symbol, info.point)
+    measured = typical_spread(symbol, info.point, hours=hours)
     if measured is None:
         print(f"  WARNING: no recent ticks for {symbol} - charging the live spread, {info.spread} points")
         spread_points = float(info.spread)
@@ -546,8 +547,13 @@ def run_backtest_for_symbol(
         context_bars[tf] = bars
         context_times[tf] = [c.time for c in bars]
 
-    costs = resolve_costs(symbol)
+    # A strategy that trades the night pays the night's spread.
+    night = getattr(strategy, "spread_hours", None)
+    costs = resolve_costs(symbol, night) if night else resolve_costs(symbol)
     max_hold = getattr(strategy, "backtest_max_hold_bars", MAX_HOLD_BARS)
+    timed = getattr(strategy, "max_hold_hours", None)
+    if timed:  # the engine closes it after this many trading hours; the entry bar is the first of them
+        max_hold = int(timed // TF_HOURS[entry_tf]) - 1
 
     outcomes: list[TradeOutcome] = []
     floor = min_tradeable_stop(costs)

@@ -181,6 +181,7 @@ class PluginConfig(BaseSettings):
     broker: str | None = None
     market_data: str | None = None
     strategies: list[str] = []
+    lab_strategies: list[str] = []  # candidates: the demo lab only (registry.lab_strategies)
     risk_engine: str | None = None
     execution_engine: str | None = None
     news_provider: str | None = None

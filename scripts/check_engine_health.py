@@ -252,11 +252,14 @@ def activity(supabase: SupabaseClient, accounts: list[dict], known: list[str], d
                     "account_key": f"eq.{account['key']}",
                     "strategy_name": f"eq.{name}",
                     "created_at": f"gte.{since}",
+                    "fired": "is.false",
                     "select": "reason",
                     "order": "created_at.desc",
                     "limit": "1000",
                 },
             )
+            if not rows:
+                continue  # a lab candidate: only its signals are stored (docs/strategy-lab.md)
             reasons = Counter(
                 r["reason"] for r in rows if not r["reason"].startswith(WINDOW_PREFIX)
             )

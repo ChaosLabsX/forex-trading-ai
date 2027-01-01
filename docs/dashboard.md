@@ -29,7 +29,8 @@ src/
     StrategyLab.tsx      ranked verdicts, readiness counts, per-account toggles
     Readiness.tsx        the "how close to READY" widgets: ReadinessMeter (one %),
                          TradeProgress (trades toward 100), GateList (the five checks)
-    StrategyReport.tsx   per-strategy deep view: metrics, equity curve, CI-vs-zero bar
+    StrategyReport.tsx   per-strategy deep view: metrics, equity curve, CI-vs-zero bar,
+                         and its backtest in words (lib/backtests.ts)
     Engines.tsx          one card per account: status + its own controls
     PausedBanner.tsx     loud full-width alert + one-click resume, shown only while paused
     Controls.tsx         pause/resume/emergency-close-all, TARGETED at one account -
