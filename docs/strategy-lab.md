@@ -142,6 +142,8 @@ it off on the dashboard. To add one: a file built on `LabCandidate`, a line in
 `scripts/test_candidates.py`, and a log entry committed before
 `scripts/screen_candidates.py --run`.
 
+None of the first fifteen passed its backtest (research log, 2027-01-01).
+
 **Read the ranking with the number of them in mind.** Fifteen strategies with no
 edge at all, after 50 trades each, are expected to have a leader near +0.25R.
 

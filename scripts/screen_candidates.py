@@ -101,17 +101,17 @@ def collect(symbols: list[str]) -> int:
         arrays = {}
         for name in TIMEFRAMES:
             seen, still = -1, 0
-            for _ in range(60):  # it hands over the last two years at once and fetches the rest behind: ask until it stops growing
+            for _ in range(240):  # it hands over the last two years at once and fetches the rest behind: ask until it stops growing
                 raw = mt5.copy_rates_from_pos(symbol, codes[name], 0, DEPTH[name])
                 n = 0 if raw is None else len(raw)
                 still = still + 1 if n == seen else 0
-                if n == DEPTH[name] or still >= 8:
+                if n == DEPTH[name] or still >= (8 if n > DEPTH[name] / 2 else 30):
                     break
                 seen = n
                 time.sleep(1)
             arrays[name] = np.zeros((0, 6)) if n == 0 else np.column_stack(
                 [true_utc(raw["time"].astype(np.int64))] + [raw[c].astype(float) for c in ("open", "high", "low", "close", "tick_volume")])
-        if min(len(a) for a in arrays.values()) < 1000:
+        if len(arrays["D1"]) < 250 or len(arrays["H1"]) < 5000:  # the broker holds some pairs from 2025 only: that is all there is
             short.append(symbol)
             print(f"{symbol}: too little history yet ({[len(a) for a in arrays.values()]})", flush=True)
             continue
@@ -192,12 +192,13 @@ def run(workers: int) -> int:
     RESULTS.mkdir(parents=True, exist_ok=True)
     work = jobs()
     absent = [symbol for symbol, _ in work if not (BARS / f"{symbol}.json").exists()]
-    if absent:
-        raise SystemExit(f"no prices on disk for {', '.join(absent)} - run --collect first")
+    work = [job for job in work if job[0] not in absent]
     with ProcessPoolExecutor(workers, max_tasks_per_child=1) as pool:
         for done in as_completed([pool.submit(run_symbol, job) for job in work]):
             print(done.result(), flush=True)
-    return 0
+    if absent:
+        print(f"no prices on disk yet for {', '.join(absent)}: run --collect, then this again")
+    return 1 if absent else 0
 
 
 # --- the verdict --------------------------------------------------------------

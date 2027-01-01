@@ -30,6 +30,11 @@ evenly. After 8 or more wins in 20 the next trade wins 33.6% of the time, after 
 or fewer 32.8%. Live sets each pair's risk from its record all the same, between
 0.40% and 0.75%: asked for, automatic, and too small to matter much either way.
 
+**2027-01-01: fifteen new ideas, one version each, none passed.** 119,720
+trades. Thirteen lose after costs. Two predicted price before costs - the Asian
+night's stretched price, faded, and a very large hour, followed - by about what
+it costs to trade them, and less in recent years. All fifteen run on the demo.
+
 As it stood before that:
 
 Six strategies, five mechanisms, ~37,000 simulated trades, 3-12.7 years of real
@@ -143,6 +148,56 @@ within 0.03R of zero before costs, and below zero by about their toll after.
 On the demo, the best of fifteen after a few weeks will look like a winner by
 luck alone: with no edge in any of them, the best average over 50 trades each
 is expected near +0.25R (simulated).
+
+### Result: none of the fifteen passed
+
+119,720 simulated trades, run once (`docs/backtest-output/2027-01-01-lab_candidates.txt`):
+
+| | Trades | Before costs | Costs | Net | 95% range | First / second half |
+|---|---|---|---|---|---|---|
+| `asian_fade_v1` | 2,161 | **+0.072** | 0.045 | +0.027 | -0.016, +0.070 | +0.062 / -0.007 |
+| `big_bar_follow_v1` | 9,682 | **+0.060** | 0.047 | +0.012 | -0.020, +0.045 | +0.037 / -0.012 |
+| `session_momentum_v1` | 6,475 | +0.027 | 0.041 | -0.013 | -0.047, +0.020 | +0.001 / -0.027 |
+| `day_run_fade_v1` | 3,063 | +0.010 | 0.025 | -0.015 | -0.055, +0.025 | -0.046 / +0.016 |
+| `trend_pullback_v1` | 12,283 | +0.007 | 0.033 | -0.026 | -0.054, +0.002 | -0.025 / -0.027 |
+| `squeeze_break_v1` | 4,285 | +0.003 | 0.032 | -0.030 | -0.070, +0.010 | -0.012 / -0.047 |
+| `narrow_day_break_v1` | 3,107 | +0.011 | 0.056 | -0.044 | -0.088, -0.000 | +0.039 / -0.128 |
+| `engulfing_turn_v1` | 6,736 | -0.011 | 0.036 | -0.046 | -0.079, -0.014 | -0.065 / -0.028 |
+| `friday_unwind_v1` | 4,949 | -0.008 | 0.042 | -0.050 | -0.094, -0.007 | -0.028 / -0.073 |
+| `cousin_fade_v1` | 1,295 | -0.017 | 0.043 | -0.061 | -0.127, +0.006 | -0.075 / -0.047 |
+| `fair_value_gap_v1` | 36,137 | -0.010 | 0.053 | -0.063 | -0.079, -0.047 | -0.034 / -0.092 |
+| `round_number_fade_v1` | 9,194 | -0.050 | 0.048 | -0.098 | -0.124, -0.072 | -0.120 / -0.076 |
+| `range_exhaustion_v1` | 8,449 | -0.052 | 0.048 | -0.100 | -0.132, -0.068 | -0.125 / -0.075 |
+| `day_sweep_fade_v1` | 10,351 | -0.050 | 0.053 | -0.103 | -0.127, -0.079 | -0.124 / -0.082 |
+| `weekend_gap_fade_v1` | 1,553 | -0.087 | 0.038 | -0.126 | -0.221, -0.030 | -0.045 / -0.206 |
+
+**Two of them did predict price, before costs**: fading a stretched price in the
+Asian night (+0.072R, range +0.029 to +0.115) and following an hour three times
+its usual size (+0.060R, +0.028 to +0.092). Both survive the correction for
+fifteen on that measure, which was not the criterion. About 0.01R of each is the
+stop model being kind. What is left is close to what it costs to trade, and both
+lost after costs in the second half of the history: over the last three years
+they are -0.032R and -0.056R. An effect that was real, and has shrunk to less than
+the toll, like `gotobi_usdjpy_v1` and the published effects before it. These two
+are the ones worth watching on the demo.
+
+**Three popular fades lose before paying anything.** Round numbers, a full day's
+range and a swept daily high or low are all about -0.050R before costs, range
+wholly below zero. Betting the other way is not the answer: it would earn about
+what it costs. Nobody should build it from this table.
+
+**The prediction held.** None passed, and thirteen of fifteen are below zero
+after costs. Nine were within 0.03R of zero before costs, fewer than expected.
+
+**What the history did not cover.** The terminal holds USDCAD, AUDJPY, CADJPY,
+AUDNZD and AUDCAD from 2025 only, and GBPCHF from 2013. Today's spreads are
+charged for every year; they were wider in the early ones, and at night
+most of all, which flatters `asian_fade_v1`.
+
+**What happens now.** All fifteen run on the demo, as asked, with `status:
+failed` in `config/screens.yaml`, so none can become READY. About 160 trades a
+week between them. The busiest have 100 each within weeks; `asian_fade_v1`
+needs about six months and `big_bar_follow_v1` about two.
 
 ## 2026-12-27 - Pre-registered: can a pair's past set the risk of its next trade?
 

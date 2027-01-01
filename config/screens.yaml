@@ -58,3 +58,49 @@ screens:
   gotobi_usdjpy_v1:
     status: failed
     ref: "research-log 2026-11-19 (+0.025R over 974 but -0.004R since 2018: fails stability)"
+  # the fifteen lab candidates, screened together on 2027-01-01
+  day_sweep_fade_v1:
+    status: failed
+    ref: "research-log 2027-01-01 (-0.103R over 10,351; -0.050R before costs)"
+  round_number_fade_v1:
+    status: failed
+    ref: "research-log 2027-01-01 (-0.098R over 9,194; -0.050R before costs)"
+  squeeze_break_v1:
+    status: failed
+    ref: "research-log 2027-01-01 (-0.030R over 4,285; +0.003R before costs)"
+  narrow_day_break_v1:
+    status: failed
+    ref: "research-log 2027-01-01 (-0.044R over 3,107; +0.011R before costs)"
+  trend_pullback_v1:
+    status: failed
+    ref: "research-log 2027-01-01 (-0.026R over 12,283; +0.007R before costs)"
+  session_momentum_v1:
+    status: failed
+    ref: "research-log 2027-01-01 (-0.013R over 6,475; +0.027R before costs)"
+  asian_fade_v1:
+    status: failed
+    ref: "research-log 2027-01-01 (+0.027R over 2,161; +0.072R before costs)"
+  weekend_gap_fade_v1:
+    status: failed
+    ref: "research-log 2027-01-01 (-0.126R over 1,553; -0.087R before costs)"
+  engulfing_turn_v1:
+    status: failed
+    ref: "research-log 2027-01-01 (-0.046R over 6,736; -0.011R before costs)"
+  big_bar_follow_v1:
+    status: failed
+    ref: "research-log 2027-01-01 (+0.012R over 9,682; +0.060R before costs)"
+  day_run_fade_v1:
+    status: failed
+    ref: "research-log 2027-01-01 (-0.015R over 3,063; +0.010R before costs)"
+  cousin_fade_v1:
+    status: failed
+    ref: "research-log 2027-01-01 (-0.061R over 1,295; -0.017R before costs)"
+  friday_unwind_v1:
+    status: failed
+    ref: "research-log 2027-01-01 (-0.050R over 4,949; -0.008R before costs)"
+  range_exhaustion_v1:
+    status: failed
+    ref: "research-log 2027-01-01 (-0.100R over 8,449; -0.052R before costs)"
+  fair_value_gap_v1:
+    status: failed
+    ref: "research-log 2027-01-01 (-0.063R over 36,137; -0.010R before costs)"

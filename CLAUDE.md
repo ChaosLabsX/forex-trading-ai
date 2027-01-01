@@ -18,14 +18,23 @@ refusal is the product.
 
 - **Engine: live 24/7** on the VPS (address in `private/access-notes.md`) via Task Scheduler +
   auto-login. Survives reboots unattended (verified).
-- **2 strategies** run in the demo lab across 16 instruments: `ema_trend_v1`
-  and `london_breakout_v1`. Six more are retired and no longer loaded, but still
-  registered, so they can be backtested.
-- **No demonstrated edge. Nothing is READY.** ~45,000 simulated trades across
-  6 mechanisms and up to 16 years of history, and since the backtest was
-  repaired on 2026-12-26, no signal re-tested on it predicts price even BEFORE
-  costs. The same day nine published effects were each tested once on the years
-  after their papers: none passed. The closest, a day-trading system for stock
+- **17 strategies** run in the demo lab: `ema_trend_v1`, `london_breakout_v1`
+  and, since 2027-01-01, **fifteen candidates on trial on the demo only**, at the
+  owner's request (`lab_strategies` in `config/plugins.yaml`; "Candidates" in
+  [`docs/strategy-lab.md`](docs/strategy-lab.md)). None passed its backtest
+  (119,720 trades, thirteen of fifteen below zero after costs), so none can
+  become READY. `asian_fade_v1` and `big_bar_follow_v1` predicted price before
+  costs (+0.072R, +0.060R), by about what it costs to trade them, and have been
+  below zero after costs since 2024. The live engine cannot load any of them. Do
+  not tune, re-time or re-pair one on its demo results: each was one version,
+  fixed before it was run, and with fifteen running the best always looks good.
+  Six older ones are retired and no longer loaded, but still registered, so they
+  can be backtested.
+- **No demonstrated edge. Nothing is READY.** ~165,000 simulated trades across
+  21 mechanisms and up to 16 years of history. Since the backtest was repaired
+  on 2026-12-26, two signals of all those tested on it predict price BEFORE
+  costs, and neither survives them (the two candidates above). Nine published
+  effects were each tested once on the years after their papers: none passed. The closest, a day-trading system for stock
   indices, made money on eight markets and lost on all seven held back. The
   mean-reversion signal this file used to call real (+0.041R on FX, +0.048R on
   indices) was a backtest fault: repaired, it is -0.005R and -0.002R.
@@ -141,7 +150,10 @@ dashboard toggles and evaluator verdicts land on a live engine with no redeploy.
 - **`None` from an MT5 read is a failure, not an empty answer.** `positions_get()` and `history_deals_get()` return `None` on an IPC stall; treat it as "nothing there" and the engine believes it is flat. Use `_fail_unless_empty` (`mt5_broker.py`).
 - **`config/pair_record.json` is what each pair's record starts from**, written by `scripts/pair_risk_test.py --write` from the 16-year replay. Real trades opened after its `until` are added on top, so never edit it by hand, and write it again only after a new `scripts/replay_limits.py --collect`.
 - **Screen results live in `config/screens.yaml`**, and READY needs `status: passed` there. Set it only after a pre-registered backtest has passed its own criteria.
-- **Indicators (`engine/indicators.py`) are hand-rolled** - EMA/ATR/ADX, dependency-free on purpose.
+- **Indicators (`engine/indicators.py`) are hand-rolled** - EMA/SMA/ATR/ADX/RSI, dependency-free on purpose.
+- **A new idea is a lab candidate first** (`engine/plugins/strategies/_candidate.py`): rule and pass criteria committed to the research log, a chart that fires it in `scripts/test_candidates.py`, then `scripts/screen_candidates.py --run`, once. That test also runs every candidate over pure chance (`scripts/candidate_market.py`): one that earns there is seeing the future.
+- **The backtest's stop management is about 0.01R a trade too kind** (coin flips read +0.015R on it, 2027-01-01). Treat a gross edge smaller than that as nothing.
+- **PostgREST returns at most 1,000 rows and says nothing.** Page every read of `trades` or `signals` (`engine/evaluator.py`, `dashboard/src/lib/useStrategyLab.ts`).
 - **Long history is read with `get_history`, never `get_candles`.** The broker's server switches UTC+3/UTC+2 with US daylight saving; `get_candles` applies today's offset to every bar, which is right for the engine's recent windows and an hour wrong across a switch. Backtests, autopsies and anything spanning weeks must use `get_history` (per-bar offsets, verified against the measured clock). Found 2026-11-03, after every london-breakout backtest had run part of each year an hour off.
 - **`StrategyPlugin.evaluate()` returns `StrategyEvaluation(signal, reason)`** - every evaluation is logged with why, fired or not.
 - **All Telegram copy lives in `engine/reporting.py`.** One grammar: icon + headline + the number that matters, then context, then at most one line of detail. The notifier only delivers.
@@ -171,6 +183,7 @@ python scripts/run_engine.py              # the real loop (needs MT5 open + logg
 python scripts/backtest.py <strategy_key> # screen a strategy against real history
 python scripts/backtest.py <key> XAUUSD   # one symbol + its own half-split
 python scripts/backtest.py <key> --bars 99999  # all the history the terminal has, not the last ~3 years
+python scripts/screen_candidates.py       # the verdict on every lab candidate (--collect prices, then --run, first)
 python scripts/list_symbols.py            # broker symbol groups and their cost-in-R
 python scripts/diagnose_costs.py          # every input to the cost model
 python scripts/replay_limits.py           # what the live limits do to 16 years of live's trades (--collect first, once)

@@ -173,7 +173,7 @@ const PAGE = 1000; // the database hands over no more than this at once
 const MAX_PAGES = 10;
 
 /** Closed trades on every account, newest first, all pages of them. One page
- * was enough until the demo ran fifteen more strategies: they close ~200 trades
+ * was enough until the demo ran fifteen more strategies: they close ~160 trades
  * a week between them, so within weeks the older curves would have lost their
  * start and the live account its trades. */
 async function labTrades(): Promise<{ data: LabTrade[]; error: unknown }> {

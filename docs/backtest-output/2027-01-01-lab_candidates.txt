@@ -1,0 +1,36 @@
+scripts/screen_candidates.py, run once on 2027-01-01 (pre-registered in docs/research-log.md)
+
+15 candidates, 119,720 simulated trades. R a trade, after spread, commission and financing.
+
+                         trades  a year  from  made money  before costs   costs      net  95% range                    halves      p
+asian_fade_v1             2,161     135  2010         48%        +0.072   0.045   +0.027  [-0.016, +0.070]    +0.062 / -0.007   1.00
+big_bar_follow_v1         9,682     603  2010         37%        +0.060   0.047   +0.012  [-0.020, +0.045]    +0.037 / -0.012   1.00
+session_momentum_v1       6,475     403  2010         42%        +0.027   0.041   -0.013  [-0.047, +0.020]    +0.001 / -0.027   1.00
+day_run_fade_v1           3,063     191  2010         46%        +0.010   0.025   -0.015  [-0.055, +0.025]    -0.046 / +0.016   1.00
+trend_pullback_v1        12,283     770  2011         36%        +0.007   0.033   -0.026  [-0.054, +0.002]    -0.025 / -0.027   1.00
+squeeze_break_v1          4,285     269  2011         36%        +0.003   0.032   -0.030  [-0.070, +0.010]    -0.012 / -0.047   1.00
+narrow_day_break_v1       3,107     193  2010         34%        +0.011   0.056   -0.044  [-0.088, -0.000]    +0.039 / -0.128   1.00
+engulfing_turn_v1         6,736     422  2011         35%        -0.011   0.036   -0.046  [-0.079, -0.014]    -0.065 / -0.028   1.00
+friday_unwind_v1          4,949     309  2010         44%        -0.008   0.042   -0.050  [-0.094, -0.007]    -0.028 / -0.073   1.00
+cousin_fade_v1            1,295      82  2011         34%        -0.017   0.043   -0.061  [-0.127, +0.006]    -0.075 / -0.047   1.00
+fair_value_gap_v1        36,137    2249  2010         34%        -0.010   0.053   -0.063  [-0.079, -0.047]    -0.034 / -0.092   1.00
+round_number_fade_v1      9,194     572  2010         32%        -0.050   0.048   -0.098  [-0.124, -0.072]    -0.120 / -0.076   1.00
+range_exhaustion_v1       8,449     526  2010         32%        -0.052   0.048   -0.100  [-0.132, -0.068]    -0.125 / -0.075   1.00
+day_sweep_fade_v1        10,351     644  2010         32%        -0.050   0.053   -0.103  [-0.127, -0.079]    -0.124 / -0.082   1.00
+weekend_gap_fade_v1       1,553      97  2010         35%        -0.087   0.038   -0.126  [-0.221, -0.030]    -0.045 / -0.206   1.00
+
+  asian_fade_v1           fail: not significant for one of so many tried; loses in one half
+  big_bar_follow_v1       fail: not significant for one of so many tried; loses in one half; loses if costs are half as high again
+  session_momentum_v1     fail: not significant for one of so many tried; loses in one half; loses if costs are half as high again
+  day_run_fade_v1         fail: not significant for one of so many tried; loses in one half; loses if costs are half as high again
+  trend_pullback_v1       fail: not significant for one of so many tried; loses in one half; loses if costs are half as high again
+  squeeze_break_v1        fail: not significant for one of so many tried; loses in one half; loses if costs are half as high again
+  narrow_day_break_v1     fail: not significant for one of so many tried; loses in one half; loses if costs are half as high again
+  engulfing_turn_v1       fail: not significant for one of so many tried; loses in one half; loses if costs are half as high again
+  friday_unwind_v1        fail: not significant for one of so many tried; loses in one half; loses if costs are half as high again
+  cousin_fade_v1          fail: not significant for one of so many tried; loses in one half; loses if costs are half as high again
+  fair_value_gap_v1       fail: not significant for one of so many tried; loses in one half; loses if costs are half as high again
+  round_number_fade_v1    fail: not significant for one of so many tried; loses in one half; loses if costs are half as high again
+  range_exhaustion_v1     fail: not significant for one of so many tried; loses in one half; loses if costs are half as high again
+  day_sweep_fade_v1       fail: not significant for one of so many tried; loses in one half; loses if costs are half as high again
+  weekend_gap_fade_v1     fail: not significant for one of so many tried; loses in one half; loses if costs are half as high again
